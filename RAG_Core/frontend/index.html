@@ -1,0 +1,411 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>MB Bank · Trợ lý AI Nghiệp vụ</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link
+    href="https://fonts.googleapis.com/css2?family=Be+Vietnam+Pro:wght@400;500;600;700&family=JetBrains+Mono:wght@500&display=swap"
+    rel="stylesheet"
+  />
+  <link rel="stylesheet" href="/ui/static/styles.css" />
+</head>
+<body>
+  <div class="brand-top-bar" aria-hidden="true"></div>
+
+  <div class="app-shell">
+    <div id="sidebarBackdrop" class="sidebar-backdrop" hidden></div>
+
+    <!-- ===================== CLEAN ARCHITECTURAL SIDEBAR ===================== -->
+    <aside id="sidebar" class="sidebar" aria-label="Điều hướng">
+      <div class="sidebar-header">
+        <div class="brand-lockup">
+          <img class="brand-logo-img" src="/ui/static/assets/mb_logo.png" alt="MB Bank" />
+          <div class="brand-sub">Trợ lý AI Nghiệp vụ Nội bộ</div>
+        </div>
+        <button id="closeSidebarBtn" class="icon-btn sidebar-close-btn" title="Đóng" aria-label="Đóng">×</button>
+      </div>
+
+      <div class="sidebar-cta-wrap">
+        <button id="newSessionBtn" class="btn-new-session" title="Cuộc trò chuyện mới (Ctrl+K)">
+          <span>+ Cuộc trò chuyện mới</span>
+        </button>
+      </div>
+
+      <nav class="nav-section" aria-label="Nghiệp vụ">
+        <div class="nav-label">NGHIỆP VỤ</div>
+        <button class="nav-item active" data-view="chat">Trợ lý AI</button>
+        <button class="nav-item" data-view="calculator">Tính lãi &amp; Khoản vay</button>
+        <button class="nav-item" data-view="documents">Kho văn bản</button>
+      </nav>
+
+      <div class="sessions-section">
+        <div class="sessions-header">
+          <span class="nav-label">GẦN ĐÂY</span>
+          <button id="clearAllSessionsBtn" class="text-action-btn">Xóa hết</button>
+        </div>
+        <div id="sessionList" class="session-list" role="list"></div>
+      </div>
+
+      <div class="sidebar-footer">
+        <div class="bank-footnote">
+          <strong>Ngân hàng TMCP Quân đội (MB)</strong><br />
+          Hỗ trợ nội bộ · 1900 545 426
+        </div>
+      </div>
+    </aside>
+
+    <!-- ===================== MAIN WORKSPACE ===================== -->
+    <div class="workspace-main">
+      <header class="topbar">
+        <div class="topbar-left">
+          <button id="menuToggleBtn" class="icon-btn mobile-menu-btn" aria-label="Mở menu">☰</button>
+          <div class="topbar-crumb">
+            <span class="crumb-bank">MB Bank</span>
+            <span class="crumb-sep">/</span>
+            <h1 id="topbarTitle" class="topbar-title">Trợ lý AI</h1>
+          </div>
+        </div>
+
+        <div class="topbar-right">
+          <span id="topbarDate" class="topbar-date"></span>
+          <button id="exportChatBtn" class="btn-outline btn-sm">Xuất biên bản</button>
+        </div>
+      </header>
+
+      <!-- VIEW 1: AI CHAT -->
+      <section id="view-chat" class="view-panel active" aria-label="Trợ lý AI">
+        <div id="chatScrollArea" class="chat-scroll-area">
+          <div class="chat-container">
+            <div id="welcomeState" class="welcome-state">
+              <div class="welcome-eyebrow">
+                <span class="eyebrow-line"></span>
+                <span>NGÂN HÀNG TMCP QUÂN ĐỘI · WORKSPACE</span>
+              </div>
+              <div class="welcome-greeting" id="welcomeGreeting">Chào buổi chiều,</div>
+              <h2 class="welcome-heading">Tôi có thể hỗ trợ gì cho công việc của bạn?</h2>
+              <p class="welcome-desc">
+                Tra cứu quy định, sản phẩm tín dụng, biểu phí nội bộ MB Bank và tính toán lịch trả nợ chi tiết theo dư nợ giảm dần.
+              </p>
+
+              <div class="action-grid">
+                <button class="action-card" data-prompt="Điều kiện, hạn mức và hồ sơ vay vốn mua nhà tại MB Bank theo quy định hiện hành gồm những gì?">
+                  <div class="action-cat cat-blue">TÍN DỤNG CÁ NHÂN</div>
+                  <div class="action-title">Điều kiện &amp; hạn mức vay mua nhà MB</div>
+                  <div class="action-desc">Tiêu chí xét duyệt, tỷ lệ tài trợ tối đa và quy định tài sản bảo đảm.</div>
+                </button>
+
+                <button class="action-card" data-prompt="Quy trình thẩm định, phê duyệt và giải ngân tín dụng doanh nghiệp SME tại MB Bank gồm các bước nào?">
+                  <div class="action-cat cat-navy">DOANH NGHIỆP SME</div>
+                  <div class="action-title">Quy trình thẩm định tín dụng MB Biz</div>
+                  <div class="action-desc">Trình tự phê duyệt hạn mức vốn lưu động và chốt kiểm soát giải ngân.</div>
+                </button>
+
+                <button class="action-card" data-prompt="Vay mua nhà 500 triệu lãi suất 6.5%/năm trong 60 tháng theo dư nợ giảm dần mỗi tháng trả bao nhiêu?">
+                  <div class="action-cat cat-red">TÍNH TOÁN TÀI CHÍNH</div>
+                  <div class="action-title">Tính lịch trả nợ vay mua nhà 500 triệu</div>
+                  <div class="action-desc">Tính chính xác gốc, lãi từng kỳ theo dư nợ giảm dần và xuất bảng Excel.</div>
+                </button>
+
+                <button class="action-card" data-prompt="Hướng dẫn quản lý tài khoản và phân quyền phê duyệt giao dịch trên hệ thống BIZ MBBank?">
+                  <div class="action-cat cat-slate">NGÂN HÀNG SỐ</div>
+                  <div class="action-title">Hướng dẫn phân quyền trên BIZ MBBank</div>
+                  <div class="action-desc">Thiết lập ma trận phê duyệt, tài khoản lập lệnh và kiểm soát giao dịch.</div>
+                </button>
+              </div>
+
+              <div class="rate-strip">
+                <div class="rate-cell">
+                  <div class="rate-cell-lbl">Vay mua nhà MB</div>
+                  <div class="rate-cell-num">6,50%<span>/năm</span></div>
+                  <div class="rate-cell-sub">Tối đa 240 tháng</div>
+                </div>
+                <div class="rate-cell">
+                  <div class="rate-cell-lbl">Vay SXKD SME</div>
+                  <div class="rate-cell-num">6,80%<span>/năm</span></div>
+                  <div class="rate-cell-sub">Tối đa 120 tháng</div>
+                </div>
+                <div class="rate-cell">
+                  <div class="rate-cell-lbl">Vay mua ô tô MB</div>
+                  <div class="rate-cell-num">6,90%<span>/năm</span></div>
+                  <div class="rate-cell-sub">Tối đa 96 tháng</div>
+                </div>
+                <div class="rate-cell">
+                  <div class="rate-cell-lbl">Tiết kiệm số 12T</div>
+                  <div class="rate-cell-num">5,10%<span>/năm</span></div>
+                  <div class="rate-cell-sub">App MBBank 24/7</div>
+                </div>
+              </div>
+            </div>
+
+            <div id="messagesList" class="messages-list" aria-live="polite"></div>
+          </div>
+        </div>
+
+        <div class="composer-region">
+          <div class="composer-shell">
+            <div class="composer-box">
+              <textarea
+                id="chatInput"
+                class="composer-input"
+                rows="1"
+                placeholder="Nhập câu hỏi nghiệp vụ MB Bank, số hiệu văn bản hoặc yêu cầu tính lãi vay..."
+              ></textarea>
+              <div class="composer-actions">
+                <button id="stopStreamBtn" class="btn-stop" hidden>Dừng</button>
+                <button id="sendBtn" class="btn-send" title="Gửi (Enter)">Gửi</button>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- VIEW 2: CALCULATOR -->
+      <section id="view-calculator" class="view-panel" aria-label="Tính lãi & Khoản vay">
+        <div class="panel-scroll">
+          <div class="panel-container">
+            <div class="section-intro">
+              <div>
+                <h2 class="section-title">Tính lãi &amp; Lịch trả nợ MB Bank</h2>
+                <p class="section-desc">Ước tính gốc, lãi từng kỳ chính xác tuyệt đối cho các sản phẩm tín dụng và tiền gửi tại MB.</p>
+              </div>
+              <div class="section-actions">
+                <button id="exportCsvBtn" class="btn-outline btn-sm" disabled>Xuất CSV</button>
+                <button id="askAiCalcBtn" class="btn-primary btn-sm">Hỏi trợ lý AI</button>
+              </div>
+            </div>
+
+            <div class="preset-strip" id="programPresets">
+              <button class="preset-chip active" data-rate="6.5" data-term="60" data-type="declining_balance" data-name="Vay mua nhà MB">Vay mua nhà · 6,5%</button>
+              <button class="preset-chip" data-rate="6.8" data-term="60" data-type="declining_balance" data-name="Vay SXKD SME">Vay SXKD SME · 6,8%</button>
+              <button class="preset-chip" data-rate="6.9" data-term="60" data-type="declining_balance" data-name="Vay mua ô tô MB">Vay mua ô tô · 6,9%</button>
+              <button class="preset-chip" data-rate="7.9" data-term="60" data-type="declining_balance" data-name="Vay tiêu dùng TSBĐ">Vay tiêu dùng · 7,9%</button>
+              <button class="preset-chip" data-rate="9.5" data-term="36" data-type="annuity" data-name="Vay tín chấp MB">Vay tín chấp · 9,5%</button>
+              <button class="preset-chip" data-rate="5.1" data-term="12" data-type="savings" data-name="Tiết kiệm số App MBBank">Tiết kiệm số 12T · 5,1%</button>
+            </div>
+
+            <div class="calc-grid">
+              <div class="card calc-form-card">
+                <h3 class="card-title">Thông số khoản vay / tiền gửi</h3>
+                <div class="form-group">
+                  <label class="form-label" for="calcType">Phương thức tính</label>
+                  <select id="calcType" class="form-control">
+                    <option value="declining_balance" selected>Dư nợ giảm dần (Gốc đều)</option>
+                    <option value="annuity">Trả góp cố định hàng tháng (EMI)</option>
+                    <option value="simple_interest">Lãi đơn (Gốc cuối kỳ)</option>
+                    <option value="savings">Tiền gửi tiết kiệm</option>
+                  </select>
+                </div>
+
+                <div class="form-group">
+                  <label class="form-label" for="calcPrincipal">Số tiền gốc (VNĐ)</label>
+                  <input id="calcPrincipal" type="number" class="form-control mono-num" value="500000000" min="1000000" step="10000000" />
+                  <div class="quick-amounts">
+                    <button type="button" class="amt-chip" data-amt="100000000">100 triệu</button>
+                    <button type="button" class="amt-chip" data-amt="300000000">300 triệu</button>
+                    <button type="button" class="amt-chip" data-amt="500000000">500 triệu</button>
+                    <button type="button" class="amt-chip" data-amt="1000000000">1 tỷ</button>
+                    <button type="button" class="amt-chip" data-amt="2000000000">2 tỷ</button>
+                  </div>
+                </div>
+
+                <div class="form-row-2">
+                  <div class="form-group">
+                    <label class="form-label" for="calcRate">Lãi suất (%/năm)</label>
+                    <input id="calcRate" type="number" class="form-control mono-num" value="6.5" min="0" max="100" step="0.1" />
+                  </div>
+                  <div class="form-group">
+                    <label class="form-label" for="calcTerm">Kỳ hạn (tháng)</label>
+                    <input id="calcTerm" type="number" class="form-control mono-num" value="60" min="1" max="360" step="1" />
+                  </div>
+                </div>
+
+                <div id="savingsCompoundWrap" class="form-group" hidden>
+                  <label class="checkbox-inline">
+                    <input type="checkbox" id="calcCompound" />
+                    <span>Lãi nhập gốc hàng tháng</span>
+                  </label>
+                </div>
+
+                <button id="runCalcBtn" class="btn-primary btn-full">Tính toán kết quả</button>
+              </div>
+
+              <div class="calc-results-col">
+                <div class="kpi-grid">
+                  <div class="kpi-card kpi-primary">
+                    <div class="kpi-label" id="kpiPrimaryLabel">Kỳ đầu tiên (cao nhất)</div>
+                    <div class="kpi-value mono-num" id="kpiPrimaryVal">—</div>
+                    <div class="kpi-sub" id="kpiPrimarySub">Gốc + lãi tháng 1</div>
+                  </div>
+                  <div class="kpi-card">
+                    <div class="kpi-label" id="kpiSecondaryLabel">Kỳ cuối cùng</div>
+                    <div class="kpi-value mono-num" id="kpiSecondaryVal">—</div>
+                    <div class="kpi-sub" id="kpiSecondarySub">Giảm dần theo dư nợ</div>
+                  </div>
+                  <div class="kpi-card kpi-accent">
+                    <div class="kpi-label">Tổng tiền lãi dự kiến</div>
+                    <div class="kpi-value mono-num" id="kpiInterestVal">—</div>
+                    <div class="kpi-sub" id="kpiInterestSub">Lãi suất quy đổi/tháng</div>
+                  </div>
+                  <div class="kpi-card">
+                    <div class="kpi-label" id="kpiTotalLabel">Tổng gốc + lãi toàn kỳ</div>
+                    <div class="kpi-value mono-num" id="kpiTotalVal">—</div>
+                    <div class="kpi-sub" id="kpiTotalSub">Nghĩa vụ dự kiến toàn kỳ</div>
+                  </div>
+                </div>
+
+                <div class="card ratio-card">
+                  <div class="ratio-header">
+                    <span class="ratio-title">Tỷ trọng Gốc / Lãi</span>
+                    <span id="ratioLegend" class="ratio-legend"></span>
+                  </div>
+                  <div class="ratio-bar">
+                    <div id="ratioPrincipalBar" class="ratio-seg-principal" style="width: 85%"></div>
+                    <div id="ratioInterestBar" class="ratio-seg-interest" style="width: 15%"></div>
+                  </div>
+                </div>
+
+                <div class="card table-card" id="scheduleCard">
+                  <div class="table-card-header">
+                    <h3 class="card-title" style="margin: 0">Lịch trả nợ chi tiết</h3>
+                    <span id="scheduleCountBadge" class="badge-soft">0 kỳ</span>
+                  </div>
+                  <div class="table-scroll">
+                    <table class="banking-table">
+                      <thead>
+                        <tr>
+                          <th>Kỳ</th>
+                          <th class="num">Tiền gốc</th>
+                          <th class="num">Tiền lãi</th>
+                          <th class="num">Tổng phải trả</th>
+                          <th class="num">Dư nợ còn lại</th>
+                        </tr>
+                      </thead>
+                      <tbody id="scheduleTableBody"></tbody>
+                    </table>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- VIEW 3: DOCUMENT CENTER -->
+      <section id="view-documents" class="view-panel" aria-label="Kho văn bản">
+        <div class="panel-scroll">
+          <div class="panel-container">
+            <div class="section-intro">
+              <div>
+                <h2 class="section-title">Kho văn bản nội bộ MB Bank</h2>
+                <p class="section-desc">Tải lên thông tư, quyết định, hướng dẫn nghiệp vụ mới và cập nhật trạng thái hiệu lực văn bản.</p>
+              </div>
+              <div class="section-actions">
+                <button id="refreshBm25Btn" class="btn-outline btn-sm">Đồng bộ chỉ mục</button>
+              </div>
+            </div>
+
+            <div class="doc-grid">
+              <div class="card">
+                <h3 class="card-title">Tải lên văn bản mới</h3>
+                <form id="uploadDocForm">
+                  <div id="dropzone" class="dropzone">
+                    <input id="docFileInput" type="file" accept=".pdf,.doc,.docx,.xls,.xlsx,.txt,.png,.jpg,.jpeg,.tiff" hidden />
+                    <div class="dropzone-title" id="dropzoneTitle">Kéo thả tài liệu vào đây hoặc nhấn để chọn file</div>
+                    <div class="dropzone-sub">Hỗ trợ PDF, DOCX, XLSX, TXT, ảnh scan (tối đa 100MB)</div>
+                  </div>
+
+                  <div class="form-row-2">
+                    <div class="form-group">
+                      <label class="form-label" for="metaDocId">Mã tài liệu (tùy chọn)</label>
+                      <input id="metaDocId" type="text" class="form-control" placeholder="Tự tạo từ tên file" />
+                    </div>
+                    <div class="form-group">
+                      <label class="form-label" for="metaDocNumber">Số hiệu văn bản</label>
+                      <input id="metaDocNumber" type="text" class="form-control mono-num" placeholder="VD: 128/QĐ-MB" />
+                    </div>
+                  </div>
+
+                  <div class="form-row-2">
+                    <div class="form-group">
+                      <label class="form-label" for="metaEffectiveDate">Ngày hiệu lực</label>
+                      <input id="metaEffectiveDate" type="date" class="form-control" />
+                    </div>
+                    <div class="form-group">
+                      <label class="form-label" for="metaStatus">Trạng thái hiệu lực</label>
+                      <select id="metaStatus" class="form-control">
+                        <option value="active" selected>Còn hiệu lực</option>
+                        <option value="amended">Đã sửa đổi / bổ sung</option>
+                        <option value="draft">Dự thảo</option>
+                        <option value="expired">Hết hiệu lực</option>
+                      </select>
+                    </div>
+                  </div>
+
+                  <div class="form-group">
+                    <label class="form-label" for="metaReplacesId">Thay thế văn bản cũ (tùy chọn)</label>
+                    <input id="metaReplacesId" type="text" class="form-control" placeholder="Văn bản cũ sẽ tự chuyển sang Hết hiệu lực" />
+                  </div>
+
+                  <button type="submit" id="uploadDocBtn" class="btn-primary btn-full">Xử lý &amp; lưu vào kho tri thức</button>
+                </form>
+                <div id="uploadResultBox" class="result-banner" hidden></div>
+              </div>
+
+              <div class="doc-right-col">
+                <div class="card">
+                  <h3 class="card-title">Cập nhật trạng thái hiệu lực</h3>
+                  <form id="updateStatusForm">
+                    <div class="form-group">
+                      <label class="form-label" for="statusDocId">Mã tài liệu cần cập nhật</label>
+                      <input id="statusDocId" type="text" class="form-control mono-num" placeholder="VD: qd_102_2023_mb" required />
+                    </div>
+                    <div class="form-row-2">
+                      <div class="form-group">
+                        <label class="form-label" for="newEffectiveStatus">Trạng thái mới</label>
+                        <select id="newEffectiveStatus" class="form-control">
+                          <option value="expired">Hết hiệu lực</option>
+                          <option value="amended">Đã sửa đổi</option>
+                          <option value="active">Còn hiệu lực</option>
+                          <option value="draft">Dự thảo</option>
+                        </select>
+                      </div>
+                      <div class="form-group">
+                        <label class="form-label" for="newEffectiveDate">Ngày áp dụng</label>
+                        <input id="newEffectiveDate" type="date" class="form-control" />
+                      </div>
+                    </div>
+                    <button type="submit" class="btn-outline btn-full">Cập nhật hiệu lực</button>
+                  </form>
+                  <div id="statusResultBox" class="result-banner" hidden></div>
+                </div>
+
+                <div class="card">
+                  <h3 class="card-title">Thêm nhanh câu hỏi thường gặp (FAQ)</h3>
+                  <form id="addFaqForm">
+                    <div class="form-group">
+                      <label class="form-label" for="faqQuestion">Câu hỏi nghiệp vụ</label>
+                      <input id="faqQuestion" type="text" class="form-control" placeholder="VD: Hạn mức chuyển khoản trên BIZ MBBank?" required />
+                    </div>
+                    <div class="form-group">
+                      <label class="form-label" for="faqAnswer">Nội dung trả lời chuẩn</label>
+                      <textarea id="faqAnswer" rows="3" class="form-control" placeholder="Nhập nội dung trả lời kèm văn bản căn cứ..." required></textarea>
+                    </div>
+                    <button type="submit" class="btn-outline btn-full">Lưu vào kho FAQ</button>
+                  </form>
+                  <div id="faqResultBox" class="result-banner" hidden></div>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+    </div>
+  </div>
+
+  <div id="toast" class="toast" role="status" aria-live="polite"></div>
+  <script src="/ui/static/app.js"></script>
+</body>
+</html>

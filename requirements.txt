@@ -1,0 +1,87 @@
+# ============================================================
+# Vietnamese Document Pipeline — Dependencies
+# PaddleOCR v3.7.0 + PP-StructureV3 + ProtonX Text Correction
+# (Merged từ requirements cũ PaddleOCR-VL + requirements mới)
+# ============================================================
+
+# ── Web API & UI ──────────────────────────────────────────────
+fastapi==0.110.0
+uvicorn[standard]==0.29.0
+pydantic==2.8.2
+pydantic-settings==2.3.0
+python-multipart==0.0.9
+requests==2.32.3
+httpx>=0.27.0
+streamlit>=1.35.0
+
+# ── Core OCR Engine ──────────────────────────────────────────
+# PaddleOCR v3.7.0 với PP-OCRv5 + PP-StructureV3
+# THAY THẾ hoàn toàn PaddleOCR-VL HuggingFace model
+paddleocr==3.7.0
+
+# PaddlePaddle framework — khớp base image CUDA 12.6 trong Dockerfile
+# Nếu đổi base image sang CUDA 11.x, đổi dòng dưới thành:
+#   paddlepaddle-gpu==3.0.0.post112
+# Nếu chạy CPU-only (không có GPU), đổi lại thành:
+#   paddlepaddle==3.0.0
+--find-links https://www.paddlepaddle.org.cn/packages/stable/cu126/
+paddlepaddle-gpu==3.0.0.post126
+
+# ── TORCH (CUDA 12.1) — dùng cho sentence-transformers + embedding ──
+--extra-index-url https://download.pytorch.org/whl/cu121
+torch==2.2.2+cu121
+torchvision==0.17.2+cu121
+
+# ── Transformers — chỉ cần cho embedding, KHÔNG dùng PaddleOCR-VL nữa ──
+# FIX: ">=4.51.0" không có upper bound nên pip resolve lên thẳng
+# transformers 5.x (thấy rõ trong log cài đặt: "Successfully installed
+# transformers-5.12.1" / "5.8.1"). transformers 5.x đổi nhiều API so với
+# 4.x (vd. cách load custom class qua get_class_from_dynamic_module,
+# masking_utils...) và đã từng cần patch thủ công (patch_model.py) để
+# tương thích — pin chặt trong khoảng 4.x để tránh breaking change
+# ngoài ý muốn mỗi khi rebuild image.
+transformers>=4.51.0,<5.0.0
+tokenizers>=0.20.0,<0.21.0
+accelerate>=0.28.0,<0.34.0
+sentence-transformers==2.6.0
+
+# ── Vietnamese Text Correction (ProtonX) ─────────────────────
+# Offline mode: tự download model từ HuggingFace lần đầu
+# Models: teacher (904MB) / student (507MB) / nano
+# NOTE: protonx>=0.1.8 kéo theo transformers mới nhất nếu không pin
+# transformers ở trên — đã fix bằng upper bound <5.0.0 phía trên.
+protonx>=0.1.8
+
+# ── PDF Processing ────────────────────────────────────────────
+pdfplumber>=0.10.0
+pdf2image>=1.17.0
+# NOTE: poppler-utils phải install qua apt:
+#   sudo apt-get install -y poppler-utils
+
+# ── Image Processing ──────────────────────────────────────────
+Pillow>=10.0.0
+numpy==1.26.4
+# opencv-python: dùng headless để tránh conflict trong Docker
+opencv-python-headless==4.8.1.78
+
+# ── Office Document Processing ────────────────────────────────
+python-docx==1.1.2
+pandas==2.1.4
+openpyxl==3.1.5
+markdown==3.5.1
+
+# ── Vector DB ─────────────────────────────────────────────────
+pymilvus==2.3.4
+
+# ── Object Storage ────────────────────────────────────────────
+minio>=7.2.0
+
+# ── LangChain (RAG Core) ──────────────────────────────────────
+langchain-core==0.2.23
+langchain-community==0.2.10
+langchain-ollama==0.1.0
+langgraph==0.0.50
+
+# ── OCR Fallback (Tesseract) — chỉ dùng khi PaddleOCR fail ──
+# TESSDATA_PREFIX=/usr/share/tesseract-ocr/4.00/tessdata
+pytesseract

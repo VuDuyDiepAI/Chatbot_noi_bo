@@ -1,0 +1,34 @@
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+*.egg-info/
+.venv/
+venv/
+env/
+.pytest_cache/
+
+# Environment & secrets
+.env
+.env.local
+.env.*.local
+
+# Logs & temporary test artifacts
+*.log
+*.bak
+batch_upload_results.json
+test_results.json
+
+# Runtime data & caches
+/uploads/
+Embedding_vectorDB/uploads/
+/models/
+Embedding_vectorDB/models/
+hf_cache/
+/volumes/
+
+# IDE & OS
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
