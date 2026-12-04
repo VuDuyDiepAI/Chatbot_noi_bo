@@ -101,7 +101,7 @@ flowchart TD
 │   ├── tools/                          # Hybrid Search (BM25 + RRF), Vector Search & Financial Calculator
 │   ├── models/                         # Ollama LLM, Vietnamese-SBERT Embedding & BGE Reranker
 │   ├── database/milvus_client.py       # Kết nối Milvus, lọc hiệu lực & nạp corpus BM25
-│   ├── services/document_url_service.py# Ánh xạ document_id -> URL tải tài liệu gốc
+│   ├── services/                       # Ánh xạ URL tài liệu & Kho tri thức nội bộ cục bộ (Strict Grounded RAG)
 │   ├── config/settings.py              # Cấu hình hệ thống đọc từ .env
 │   └── utils/text_utils.py             # Tokenize tiếng Việt, trích mã văn bản, format lịch sử
 │
@@ -129,6 +129,7 @@ docker compose up -d --build
 
 | Dịch vụ | Cổng Host | Mô tả |
 |---|---|---|
+| **MB Bank Streamlit UI** | `http://localhost:8501` | Giao diện làm việc chính MB Bank Workplace |
 | **Document API** | `http://localhost:18000/docs` | Nạp tài liệu, OCR, quản lý FAQ & hiệu lực văn bản |
 | **RAG Core API & Web UI** | `http://localhost:18501/ui` | Hỏi đáp RAG streaming SSE, tính lãi vay & Web Workspace |
 | **MinIO API / Console** | `19100` / `19101` | Lưu trữ file gốc tài liệu |

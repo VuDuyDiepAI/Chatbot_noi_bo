@@ -442,3 +442,64 @@ def format_calculation_markdown(
         "Vui lòng đối chiếu biểu lãi suất và quyết định điều hành hiện hành của Ngân hàng TMCP Quân đội (MB) khi trình duyệt.*"
     )
     return "\n".join(lines)
+
+
+def _read_three_digits(n: int, full_zero: bool) -> str:
+    digits = ["không", "một", "hai", "ba", "bốn", "năm", "sáu", "bảy", "tám", "chín"]
+    tram = n // 100
+    chuc = (n % 100) // 10
+    donvi = n % 10
+    parts = []
+
+    if tram > 0 or full_zero:
+        parts.append(f"{digits[tram]} trăm")
+
+    if chuc > 1:
+        parts.append(f"{digits[chuc]} mươi")
+        if donvi == 1:
+            parts.append("mốt")
+        elif donvi == 4:
+            parts.append("tư")
+        elif donvi == 5:
+            parts.append("lăm")
+        elif donvi > 0:
+            parts.append(digits[donvi])
+    elif chuc == 1:
+        parts.append("mười")
+        if donvi == 5:
+            parts.append("lăm")
+        elif donvi > 0:
+            parts.append(digits[donvi])
+    elif chuc == 0 and donvi > 0:
+        if tram > 0 or full_zero:
+            parts.append("lẻ")
+        parts.append(digits[donvi])
+
+    return " ".join(parts)
+
+
+def vnd_to_vietnamese_words(amount: int) -> str:
+    """Đọc số tiền VNĐ sang chữ tiếng Việt chuẩn ngân hàng (VD: 500000000 -> 'Năm trăm triệu đồng')."""
+    n = int(round(abs(amount)))
+    if n == 0:
+        return "Không đồng"
+
+    units = ["", "nghìn", "triệu", "tỷ", "nghìn tỷ", "triệu tỷ"]
+    groups = []
+    temp = n
+    while temp > 0:
+        groups.append(temp % 1000)
+        temp //= 1000
+
+    words = []
+    top_idx = len(groups) - 1
+    for idx in range(top_idx, -1, -1):
+        g = groups[idx]
+        if g == 0:
+            continue
+        segment = _read_three_digits(g, full_zero=(idx < top_idx))
+        unit_lbl = units[idx] if idx < len(units) else ""
+        words.append(f"{segment} {unit_lbl}".strip())
+
+    sentence = " ".join(words).strip()
+    return (sentence[0].upper() + sentence[1:] + " đồng") if sentence else "Không đồng"

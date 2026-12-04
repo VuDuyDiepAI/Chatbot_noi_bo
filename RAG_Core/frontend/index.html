@@ -21,9 +21,10 @@
     <!-- ===================== CLEAN ARCHITECTURAL SIDEBAR ===================== -->
     <aside id="sidebar" class="sidebar" aria-label="Điều hướng">
       <div class="sidebar-header">
-        <div class="brand-lockup">
-          <img class="brand-logo-img" src="/ui/static/assets/mb_logo.png" alt="MB Bank" />
-          <div class="brand-sub">Trợ lý AI Nghiệp vụ Nội bộ</div>
+        <div class="brand-lockup-row">
+          <img class="brand-logo-img" src="/ui/assets/mb_logo.png" alt="MB Bank" />
+          <span class="brand-sep"></span>
+          <span class="brand-sub">AI Nội bộ</span>
         </div>
         <button id="closeSidebarBtn" class="icon-btn sidebar-close-btn" title="Đóng" aria-label="Đóng">×</button>
       </div>
@@ -39,6 +40,7 @@
         <button class="nav-item active" data-view="chat">Trợ lý AI</button>
         <button class="nav-item" data-view="calculator">Tính lãi &amp; Khoản vay</button>
         <button class="nav-item" data-view="documents">Kho văn bản</button>
+        <button class="nav-item" data-view="rates">Biểu lãi suất MB</button>
       </nav>
 
       <div class="sessions-section">
@@ -59,60 +61,86 @@
 
     <!-- ===================== MAIN WORKSPACE ===================== -->
     <div class="workspace-main">
-      <header class="topbar">
-        <div class="topbar-left">
-          <button id="menuToggleBtn" class="icon-btn mobile-menu-btn" aria-label="Mở menu">☰</button>
-          <div class="topbar-crumb">
-            <span class="crumb-bank">MB Bank</span>
-            <span class="crumb-sep">/</span>
-            <h1 id="topbarTitle" class="topbar-title">Trợ lý AI</h1>
+      <section id="mbBannerShell" class="mb-banner-shell mb-banner-expanded">
+        <div class="mb-sky-strip">
+          <div class="mb-sky-inner">
+            <div class="mb-sky-left">
+              <button id="menuToggleBtn" class="icon-btn mobile-menu-btn" aria-label="Mở menu">☰</button>
+              <span class="mb-sky-pill">Khối Nghiệp vụ Nội bộ</span>
+              <span class="mb-sky-link">Tín dụng Cá nhân</span>
+              <span class="mb-sky-link">Doanh nghiệp SME</span>
+              <span class="mb-sky-link">Ngân hàng Số</span>
+            </div>
+            <div class="mb-sky-right">
+              <span id="topbarDate" class="topbar-date"></span>
+              <span class="mb-sky-sep"></span>
+              <span>Hỗ trợ nội bộ <strong>1900 545 426</strong></span>
+              <span class="mb-vn-chip">VN</span>
+            </div>
           </div>
         </div>
 
-        <div class="topbar-right">
-          <span id="topbarDate" class="topbar-date"></span>
-          <button id="exportChatBtn" class="btn-outline btn-sm">Xuất biên bản</button>
+        <div id="mbLightBanner" class="mb-light-banner">
+          <header class="mb-app-header">
+            <div class="mb-hdr-left">
+              <span class="mb-hdr-indicator"></span>
+              <h1 id="topbarTitle" class="mb-hdr-title">Trợ lý Nghiệp vụ AI</h1>
+              <span class="mb-hdr-divider"></span>
+              <span id="topbarSubtitle" class="mb-hdr-sub">Ngân hàng TMCP Quân đội · Hệ thống tra cứu &amp; tư vấn nội bộ</span>
+            </div>
+            <div class="mb-hdr-actions">
+              <button id="exportChatBtn" class="btn-outline btn-sm">Xuất biên bản</button>
+              <div class="mb-cta-pill">
+                <span class="mb-cta-avatar">MB</span>
+                <span class="mb-cta-text">Cán bộ MB · Khối Nghiệp vụ</span>
+              </div>
+            </div>
+          </header>
+
+          <div id="mbBannerHero" class="mb-banner-hero">
+            <div class="mb-banner-copy">
+              <div class="mb-banner-greeting"><span id="welcomeGreeting">Chào buổi chiều,</span> chào mừng bạn đến với</div>
+              <div class="mb-banner-display">MB — Trợ lý Nghiệp vụ AI<br />Hỗ trợ tra cứu &amp; tính toán dẫn đầu</div>
+              <p class="mb-banner-lead">
+                Tra cứu quy định, sản phẩm tín dụng, biểu phí nội bộ MB Bank và tính toán lịch trả nợ chi tiết theo dư nợ giảm dần.
+              </p>
+            </div>
+          </div>
         </div>
-      </header>
+      </section>
 
       <!-- VIEW 1: AI CHAT -->
       <section id="view-chat" class="view-panel active" aria-label="Trợ lý AI">
         <div id="chatScrollArea" class="chat-scroll-area">
           <div class="chat-container">
             <div id="welcomeState" class="welcome-state">
-              <div class="welcome-eyebrow">
-                <span class="eyebrow-line"></span>
-                <span>NGÂN HÀNG TMCP QUÂN ĐỘI · WORKSPACE</span>
-              </div>
-              <div class="welcome-greeting" id="welcomeGreeting">Chào buổi chiều,</div>
-              <h2 class="welcome-heading">Tôi có thể hỗ trợ gì cho công việc của bạn?</h2>
-              <p class="welcome-desc">
-                Tra cứu quy định, sản phẩm tín dụng, biểu phí nội bộ MB Bank và tính toán lịch trả nợ chi tiết theo dư nợ giảm dần.
-              </p>
-
               <div class="action-grid">
                 <button class="action-card" data-prompt="Điều kiện, hạn mức và hồ sơ vay vốn mua nhà tại MB Bank theo quy định hiện hành gồm những gì?">
                   <div class="action-cat cat-blue">TÍN DỤNG CÁ NHÂN</div>
                   <div class="action-title">Điều kiện &amp; hạn mức vay mua nhà MB</div>
                   <div class="action-desc">Tiêu chí xét duyệt, tỷ lệ tài trợ tối đa và quy định tài sản bảo đảm.</div>
+                  <div class="action-cta">Tra cứu quy định →</div>
                 </button>
 
                 <button class="action-card" data-prompt="Quy trình thẩm định, phê duyệt và giải ngân tín dụng doanh nghiệp SME tại MB Bank gồm các bước nào?">
                   <div class="action-cat cat-navy">DOANH NGHIỆP SME</div>
                   <div class="action-title">Quy trình thẩm định tín dụng MB Biz</div>
                   <div class="action-desc">Trình tự phê duyệt hạn mức vốn lưu động và chốt kiểm soát giải ngân.</div>
+                  <div class="action-cta">Xem quy trình →</div>
                 </button>
 
-                <button class="action-card" data-prompt="Vay mua nhà 500 triệu lãi suất 6.5%/năm trong 60 tháng theo dư nợ giảm dần mỗi tháng trả bao nhiêu?">
+                <button class="action-card" data-open-calc="true">
                   <div class="action-cat cat-red">TÍNH TOÁN TÀI CHÍNH</div>
                   <div class="action-title">Tính lịch trả nợ vay mua nhà 500 triệu</div>
-                  <div class="action-desc">Tính chính xác gốc, lãi từng kỳ theo dư nợ giảm dần và xuất bảng Excel.</div>
+                  <div class="action-desc">Tính chính xác gốc, lãi từng kỳ theo dư nợ giảm dần và xuất bảng Excel CSV.</div>
+                  <div class="action-cta">Mở công cụ tính →</div>
                 </button>
 
                 <button class="action-card" data-prompt="Hướng dẫn quản lý tài khoản và phân quyền phê duyệt giao dịch trên hệ thống BIZ MBBank?">
                   <div class="action-cat cat-slate">NGÂN HÀNG SỐ</div>
                   <div class="action-title">Hướng dẫn phân quyền trên BIZ MBBank</div>
                   <div class="action-desc">Thiết lập ma trận phê duyệt, tài khoản lập lệnh và kiểm soát giao dịch.</div>
+                  <div class="action-cta">Tra cứu hướng dẫn →</div>
                 </button>
               </div>
 
@@ -202,6 +230,7 @@
                 <div class="form-group">
                   <label class="form-label" for="calcPrincipal">Số tiền gốc (VNĐ)</label>
                   <input id="calcPrincipal" type="number" class="form-control mono-num" value="500000000" min="1000000" step="10000000" />
+                  <div id="calcPrincipalWords" class="vnd-words-hint">500.000.000 VNĐ · Năm trăm triệu đồng</div>
                   <div class="quick-amounts">
                     <button type="button" class="amt-chip" data-amt="100000000">100 triệu</button>
                     <button type="button" class="amt-chip" data-amt="300000000">300 triệu</button>
@@ -307,6 +336,28 @@
               </div>
             </div>
 
+            <div class="card table-card" style="margin-bottom: 18px">
+              <div class="table-card-header">
+                <h3 class="card-title" style="margin: 0">Danh mục văn bản nội bộ hiện có</h3>
+                <span id="kbDocsSummaryBadge" class="badge-soft">Đang tải...</span>
+              </div>
+              <div class="table-scroll" style="max-height: 270px">
+                <table class="banking-table">
+                  <thead>
+                    <tr>
+                      <th>Số hiệu</th>
+                      <th>Tên văn bản</th>
+                      <th>Mã tài liệu</th>
+                      <th>Ngày hiệu lực</th>
+                      <th>Trạng thái</th>
+                      <th class="num">Thao tác</th>
+                    </tr>
+                  </thead>
+                  <tbody id="kbDocsTableBody"></tbody>
+                </table>
+              </div>
+            </div>
+
             <div class="doc-grid">
               <div class="card">
                 <h3 class="card-title">Tải lên văn bản mới</h3>
@@ -399,6 +450,21 @@
                 </div>
               </div>
             </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- VIEW 4: MB REFERENCE RATES -->
+      <section id="view-rates" class="view-panel" aria-label="Biểu lãi suất MB">
+        <div class="panel-scroll">
+          <div class="panel-container">
+            <div class="section-intro">
+              <div>
+                <h2 class="section-title">Biểu lãi suất tham khảo Ngân hàng MB</h2>
+                <p class="section-desc">Chọn bất kỳ sản phẩm nào để mở nhanh bảng tính gốc, lãi chi tiết từng kỳ.</p>
+              </div>
+            </div>
+            <div id="ratesListContainer" class="rates-list"></div>
           </div>
         </div>
       </section>

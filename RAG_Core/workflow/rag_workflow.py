@@ -189,6 +189,52 @@ class RAGWorkflow:
             logger.error(f"FAQ error: {e}")
             return {"status": "ERROR", "answer": "", "references": [], "next_agent": "RETRIEVER"}
 
+    def _safe_execute_faq_retrieval(self, question: str):
+        """Chạy tìm kiếm + rerank FAQ (không gọi LLM) để chạy song song thật sự ở nhánh streaming."""
+        try:
+            from tools.vector_search import search_faq, rerank_faq
+
+            faq_results = search_faq.invoke({"query": question})
+            valid_faq = (
+                faq_results
+                and not (isinstance(faq_results[0], dict) and "error" in faq_results[0])
+            )
+            if not valid_faq:
+                return {"status": "NOT_FOUND", "reranked_faqs": [], "references": []}
+
+            filtered_faqs = [
+                faq
+                for faq in faq_results
+                if faq.get("similarity_score", 0) >= settings.FAQ_VECTOR_THRESHOLD
+            ]
+            if not filtered_faqs:
+                return {"status": "NOT_FOUND", "reranked_faqs": [], "references": []}
+
+            reranked_faqs = rerank_faq.invoke(
+                {"query": question, "faq_results": filtered_faqs}
+            )
+            if not reranked_faqs:
+                return {"status": "NOT_FOUND", "reranked_faqs": [], "references": []}
+
+            best_score = reranked_faqs[0].get("rerank_score", 0)
+            if best_score >= settings.FAQ_RERANK_THRESHOLD:
+                return {
+                    "status": "STREAM_READY",
+                    "reranked_faqs": reranked_faqs,
+                    "references": [
+                        {
+                            "document_id": reranked_faqs[0].get("faq_id"),
+                            "type": "FAQ",
+                            "description": reranked_faqs[0].get("question", ""),
+                            "rerank_score": round(best_score, 4),
+                        }
+                    ],
+                }
+            return {"status": "NOT_FOUND", "reranked_faqs": [], "references": []}
+        except Exception as e:
+            logger.error(f"FAQ retrieval error: {e}")
+            return {"status": "ERROR", "reranked_faqs": [], "references": []}
+
     def _safe_execute_retriever(
         self, original_question: str, contextualized_question: str, is_followup: bool = False
     ):
@@ -240,9 +286,18 @@ class RAGWorkflow:
             faq_result = {"status": "SKIPPED", "answer": "", "references": []}
             retriever_result = {"status": "SKIPPED", "documents": []}
         elif skip_faq:
-            faq_result = {"status": "SKIPPED", "answer": "", "references": []}
+            # Chế độ Streaming: chạy song song thật sự cả FAQ Retrieval+Rerank và Hybrid Document Retriever!
+            future_faq = self.executor.submit(
+                self._safe_execute_faq_retrieval, contextualized_question
+            )
             future_retriever = self.executor.submit(
                 self._safe_execute_retriever, question, contextualized_question, is_followup
+            )
+            faq_result = self._get_result_with_timeout(
+                future_faq,
+                timeout=15,
+                default={"status": "ERROR", "reranked_faqs": [], "references": []},
+                name="FAQ_RETRIEVAL",
             )
             retriever_result = self._get_result_with_timeout(
                 future_retriever,
@@ -250,6 +305,10 @@ class RAGWorkflow:
                 default={"status": "ERROR", "documents": []},
                 name="RETRIEVER",
             )
+            if faq_result.get("references"):
+                faq_result["references"] = self._enrich_references_with_urls(
+                    faq_result["references"]
+                )
         else:
             # Submit đồng thời cả FAQ và Hybrid Retriever để chạy song song thật sự
             future_faq = self.executor.submit(
@@ -556,8 +615,8 @@ class RAGWorkflow:
             logger.info(f"🚀 Streaming workflow start: {question[:100]}")
             initial_state = self._create_initial_state(question, history, streaming_mode=True)
 
-            state = self._parallel_execution_node(initial_state)
-            state = self._decision_router_node(state)
+            state = await asyncio.to_thread(self._parallel_execution_node, initial_state)
+            state = await asyncio.to_thread(self._decision_router_node, state)
 
             current_agent = state.get("current_agent")
             route = state.get("supervisor_classification", {}).get("agent")
@@ -587,61 +646,36 @@ class RAGWorkflow:
                     "status": "STREAMING",
                 }
 
-            # ── FAQ (kiểm tra nhanh trước khi rơi xuống RAG tài liệu) ─
-            if route == "FAQ":
-                from tools.vector_search import search_faq, rerank_faq
+            # ── FAQ (dùng ngay kết quả đã chạy song song ở _parallel_execution_node) ─
+            faq_parallel = state.get("faq_result", {})
+            if route == "FAQ" and faq_parallel.get("status") == "STREAM_READY":
+                reranked_faqs = faq_parallel.get("reranked_faqs") or []
+                if reranked_faqs:
+                    return {
+                        "answer_stream": self.faq_agent.process_streaming(
+                            question=state["question"],
+                            reranked_faqs=reranked_faqs,
+                            is_followup=state.get("is_followup", False),
+                            context=state.get("context_summary", ""),
+                        ),
+                        "references": faq_parallel.get("references", []),
+                        "status": "STREAMING",
+                    }
 
-                faq_results = search_faq.invoke({"query": state["question"]})
-                valid_faq = (
-                    faq_results
-                    and not (isinstance(faq_results[0], dict) and "error" in faq_results[0])
-                )
-                if valid_faq:
-                    filtered_faqs = [
-                        faq
-                        for faq in faq_results
-                        if faq.get("similarity_score", 0) >= settings.FAQ_VECTOR_THRESHOLD
-                    ]
-                    if filtered_faqs:
-                        reranked_faqs = rerank_faq.invoke(
-                            {"query": state["question"], "faq_results": filtered_faqs}
-                        )
-                        if reranked_faqs:
-                            best_score = reranked_faqs[0].get("rerank_score", 0)
-                            logger.info(f"📊 FAQ best rerank score: {best_score:.3f}")
-                            if best_score >= settings.FAQ_RERANK_THRESHOLD:
-                                return {
-                                    "answer_stream": self.faq_agent.process_streaming(
-                                        question=state["question"],
-                                        reranked_faqs=reranked_faqs,
-                                        is_followup=state.get("is_followup", False),
-                                        context=state.get("context_summary", ""),
-                                    ),
-                                    "references": [
-                                        {
-                                            "document_id": reranked_faqs[0].get("faq_id"),
-                                            "type": "FAQ",
-                                            "description": reranked_faqs[0].get("question", ""),
-                                            "rerank_score": round(best_score, 4),
-                                        }
-                                    ],
-                                    "status": "STREAMING",
-                                }
-
-            # ── GRADER + CORRECTIVE RAG LOOP ───────────────────────────
+            # ── GRADER + CORRECTIVE RAG LOOP (non-blocking threadpool) ─
             if current_agent in ("GRADER", "QUERY_REWRITER"):
                 while True:
                     if current_agent == "QUERY_REWRITER":
-                        state = self._query_rewriter_node(state)
+                        state = await asyncio.to_thread(self._query_rewriter_node, state)
                         current_agent = state.get("current_agent")
                         if current_agent == "RETRIEVER":
-                            state = self._retriever_node(state)
+                            state = await asyncio.to_thread(self._retriever_node, state)
                             current_agent = "GRADER"
                         else:
                             break
 
                     if current_agent == "GRADER":
-                        state = self._grader_node(state)
+                        state = await asyncio.to_thread(self._grader_node, state)
                         current_agent = state.get("current_agent")
                         if current_agent == "GENERATOR":
                             return {
@@ -696,7 +730,7 @@ class RAGWorkflow:
 
             # ── REPORTER ───────────────────────────────────────────────
             if current_agent == "REPORTER":
-                state = self._reporter_node(state)
+                state = await asyncio.to_thread(self._reporter_node, state)
                 answer_text = state.get("answer", "")
 
                 async def reporter_generator():

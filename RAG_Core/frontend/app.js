@@ -9,9 +9,10 @@
   const DOC_API_BASE = "http://localhost:8022";
 
   const VIEW_TITLES = {
-    chat: "Trợ lý AI",
-    calculator: "Tính lãi & Khoản vay",
-    documents: "Kho văn bản",
+    chat: ["Trợ lý Nghiệp vụ AI", "Ngân hàng TMCP Quân đội · Hệ thống tra cứu & tư vấn nội bộ"],
+    calculator: ["Tính lãi & Khoản vay", "Ước tính gốc, lãi từng kỳ theo chuẩn biểu lãi suất MB"],
+    documents: ["Kho văn bản nội bộ", "Quản trị quy định, thông tư & trạng thái hiệu lực"],
+    rates: ["Biểu lãi suất MB", "Danh mục lãi suất tín dụng & tiền gửi tham khảo"],
   };
 
   let sessions = loadSessions();
@@ -240,15 +241,31 @@
   if (sessions.length) activeSessionId = sessions[0].id;
   else createSession(false);
 
+  let currentView = "chat";
+  let ratesLoaded = false;
+
+  function updateBannerState() {
+    const sess = getActiveSession();
+    const expand = currentView === "chat" && (!sess || sess.messages.length === 0) && !isStreaming;
+    const shell = $("#mbBannerShell");
+    if (shell) shell.classList.toggle("mb-banner-expanded", expand);
+  }
+
   // Navigation
   function switchView(viewName) {
+    currentView = viewName;
     $$(".nav-item").forEach((b) => b.classList.toggle("active", b.dataset.view === viewName));
     $$(".view-panel").forEach((p) => p.classList.toggle("active", p.id === `view-${viewName}`));
-    $("#topbarTitle").textContent = VIEW_TITLES[viewName] || "Trợ lý AI";
+    const meta = VIEW_TITLES[viewName] || VIEW_TITLES.chat;
+    $("#topbarTitle").textContent = meta[0];
+    if ($("#topbarSubtitle")) $("#topbarSubtitle").textContent = meta[1];
     $("#exportChatBtn").style.display = viewName === "chat" ? "" : "none";
     $("#sidebar").classList.remove("open");
     $("#sidebarBackdrop").hidden = true;
+    updateBannerState();
     if (viewName === "calculator" && !lastCalcResult) runCalculation();
+    if (viewName === "documents") loadKbDocuments();
+    if (viewName === "rates" && !ratesLoaded) loadReferenceRates();
   }
 
   function renderSessionList() {
@@ -321,7 +338,9 @@
     }
 
     const elapsed = msg.elapsedSec ? ` · ${msg.elapsedSec}s` : "";
-    const body = live && !msg.content ? "Đang xử lý…" : renderMarkdown(msg.content);
+    const body = live && !msg.content
+      ? `<span style="color:#64748B;font-style:italic">Đang đối chiếu kho văn bản nội bộ MB &amp; tổng hợp phản hồi...</span>`
+      : renderMarkdown(msg.content);
     row.innerHTML = `
       <article class="assistant-card">
         <div class="assistant-card-header">
@@ -355,6 +374,7 @@
     const sess = getActiveSession();
     const list = $("#messagesList");
     const welcome = $("#welcomeState");
+    updateBannerState();
     if (!sess || !sess.messages.length) {
       welcome.style.display = "";
       list.innerHTML = "";
@@ -382,6 +402,7 @@
     persistSessions();
 
     $("#welcomeState").style.display = "none";
+    updateBannerState();
     const list = $("#messagesList");
     list.appendChild(createMessageNode(userMsg, false));
     const liveNode = createMessageNode(botMsg, true);
@@ -500,6 +521,9 @@
 
   function renderCalculationResult(res) {
     lastCalcResult = res;
+    if ($("#calcPrincipalWords") && res.principal_words) {
+      $("#calcPrincipalWords").innerHTML = `${escapeHtml(formatVnd(res.principal))} · <span style="font-weight:500;color:#475569">${escapeHtml(res.principal_words)}</span>`;
+    }
     const method = res.method;
     const monthlyRate = (res.annual_rate_pct / 12).toFixed(3);
 
@@ -581,12 +605,100 @@
     showToast("Đã xuất file CSV");
   }
 
-  // Document Center
+  // Document Center & MB Reference Rates
   function setBanner(sel, ok, text) {
     const el = $(sel);
     el.hidden = false;
     el.className = `result-banner ${ok ? "ok" : "err"}`;
     el.textContent = text;
+  }
+
+  async function loadKbDocuments() {
+    const tbody = $("#kbDocsTableBody");
+    const badge = $("#kbDocsSummaryBadge");
+    if (!tbody) return;
+    try {
+      const resp = await fetch("/api/local-kb/documents");
+      const data = await resp.json();
+      const docs = data.documents || [];
+      const activeCnt = docs.filter((d) => (d.effective_status || "active") === "active").length;
+      const expCnt = docs.filter((d) => d.effective_status === "expired").length;
+      if (badge) badge.textContent = `${docs.length} văn bản · ${activeCnt} còn hiệu lực · ${expCnt} hết hiệu lực`;
+
+      const statusLabels = {
+        active: '<span class="ref-status-pill status-active">Còn hiệu lực</span>',
+        amended: '<span class="ref-status-pill status-amended">Đã sửa đổi</span>',
+        draft: '<span class="ref-status-pill">Dự thảo</span>',
+        expired: '<span class="ref-status-pill status-expired">Hết hiệu lực</span>',
+      };
+      tbody.innerHTML = docs.map((d) => `
+        <tr>
+          <td class="mono-num"><strong>${escapeHtml(d.doc_number || "—")}</strong></td>
+          <td>${escapeHtml(d.filename || d.document_id)}</td>
+          <td class="mono-num"><code>${escapeHtml(d.document_id)}</code></td>
+          <td class="mono-num">${escapeHtml(d.effective_date || "—")}</td>
+          <td>${statusLabels[d.effective_status || "active"] || escapeHtml(d.effective_status)}</td>
+          <td class="num"><button type="button" class="btn-outline btn-sm pick-doc-btn" data-docid="${escapeHtml(d.document_id)}">Chọn sửa</button></td>
+        </tr>
+      `).join("");
+
+      tbody.querySelectorAll(".pick-doc-btn").forEach((btn) => {
+        btn.addEventListener("click", () => {
+          $("#statusDocId").value = btn.dataset.docid;
+          $("#statusDocId").focus();
+          showToast(`Đã chọn ${btn.dataset.docid}`);
+        });
+      });
+    } catch {
+      if (badge) badge.textContent = "Chưa tải được danh mục";
+    }
+  }
+
+  async function loadReferenceRates() {
+    const box = $("#ratesListContainer");
+    if (!box) return;
+    try {
+      const resp = await fetch("/api/rates");
+      const data = await resp.json();
+      const programs = data.programs || {};
+      ratesLoaded = true;
+      box.innerHTML = Object.entries(programs).map(([key, info]) => `
+        <div class="rate-row-card">
+          <div>
+            <div class="rate-row-cat">${escapeHtml(info.category || "SẢN PHẨM MB")}</div>
+            <div class="rate-row-name">${escapeHtml(info.name)}</div>
+            <div class="rate-row-note">${escapeHtml(info.note || "")}</div>
+          </div>
+          <div>
+            <div class="kpi-label">Lãi suất / năm</div>
+            <div class="rate-row-val">${Number(info.annual_rate_pct).toFixed(2)}%</div>
+          </div>
+          <div>
+            <div class="kpi-label">Kỳ hạn tối đa</div>
+            <div style="font-weight:600" class="mono-num">${escapeHtml(info.max_term_months)} tháng</div>
+          </div>
+          <div>
+            <button type="button" class="btn-outline btn-sm try-rate-btn"
+              data-rate="${escapeHtml(info.annual_rate_pct)}"
+              data-term="${Math.min(60, Number(info.max_term_months) || 60)}"
+              data-type="${escapeHtml(info.calc_type || "declining_balance")}">Tính thử →</button>
+          </div>
+        </div>
+      `).join("");
+
+      box.querySelectorAll(".try-rate-btn").forEach((btn) => {
+        btn.addEventListener("click", () => {
+          $("#calcRate").value = btn.dataset.rate;
+          $("#calcTerm").value = btn.dataset.term;
+          $("#calcType").value = btn.dataset.type;
+          $("#savingsCompoundWrap").hidden = $("#calcType").value !== "savings";
+          switchView("calculator");
+          runCalculation();
+        });
+      });
+    } catch {
+      box.innerHTML = '<div class="card">Không tải được biểu lãi suất tham khảo.</div>';
+    }
   }
 
   async function handleDocumentUpload(e) {
@@ -603,11 +715,17 @@
     fd.append("effective_status", $("#metaStatus").value);
     if ($("#metaReplacesId").value.trim()) fd.append("replaces_doc_id", $("#metaReplacesId").value.trim());
     try {
-      const resp = await fetch(`${DOC_API_BASE}/api/v1/process-document`, { method: "POST", body: fd });
+      let resp;
+      try {
+        resp = await fetch(`${DOC_API_BASE}/api/v1/process-document`, { method: "POST", body: fd });
+      } catch {
+        resp = await fetch("/api/local-kb/upload", { method: "POST", body: fd });
+      }
       const data = await resp.json();
       if (!resp.ok) throw new Error(data.detail || `HTTP ${resp.status}`);
       setBanner("#uploadResultBox", true, `Đã lưu tài liệu ${data.document_info.document_id}.`);
       fetch("/hybrid-index/refresh", { method: "POST" }).catch(() => {});
+      loadKbDocuments();
     } catch (err) {
       setBanner("#uploadResultBox", false, `Không thể nạp tài liệu: ${err.message}`);
     } finally {
@@ -623,14 +741,24 @@
     const payload = { effective_status: $("#newEffectiveStatus").value };
     if ($("#newEffectiveDate").value) payload.effective_date = $("#newEffectiveDate").value;
     try {
-      const resp = await fetch(`${DOC_API_BASE}/api/v1/document/status/${encodeURIComponent(docId)}`, {
-        method: "PATCH",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(payload),
-      });
+      let resp;
+      try {
+        resp = await fetch(`${DOC_API_BASE}/api/v1/document/status/${encodeURIComponent(docId)}`, {
+          method: "PATCH",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(payload),
+        });
+      } catch {
+        resp = await fetch(`/api/local-kb/status/${encodeURIComponent(docId)}`, {
+          method: "PATCH",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(payload),
+        });
+      }
       const data = await resp.json();
       if (!resp.ok) throw new Error(data.detail || `HTTP ${resp.status}`);
       setBanner("#statusResultBox", !data.warning, data.warning || `Đã cập nhật trạng thái cho ${docId}.`);
+      loadKbDocuments();
     } catch (err) {
       setBanner("#statusResultBox", false, `Lỗi cập nhật: ${err.message}`);
     }
@@ -642,11 +770,20 @@
     const answer = $("#faqAnswer").value.trim();
     if (!question || !answer) return;
     try {
-      const resp = await fetch(`${DOC_API_BASE}/api/v1/faq/add`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ question, answer }),
-      });
+      let resp;
+      try {
+        resp = await fetch(`${DOC_API_BASE}/api/v1/faq/add`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ question, answer }),
+        });
+      } catch {
+        resp = await fetch("/api/local-kb/faq", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ question, answer }),
+        });
+      }
       const data = await resp.json();
       if (!resp.ok) throw new Error(data.detail || `HTTP ${resp.status}`);
       setBanner("#faqResultBox", true, `Đã lưu FAQ (${data.faq_id}).`);
@@ -687,7 +824,20 @@
       }
     });
 
-    $$(".action-card").forEach((c) => c.addEventListener("click", () => sendChatMessage(c.dataset.prompt)));
+    $$(".action-card").forEach((c) =>
+      c.addEventListener("click", () => {
+        if (c.dataset.openCalc === "true") {
+          $("#calcPrincipal").value = "500000000";
+          $("#calcRate").value = "6.5";
+          $("#calcTerm").value = "60";
+          $("#calcType").value = "declining_balance";
+          switchView("calculator");
+          runCalculation();
+        } else {
+          sendChatMessage(c.dataset.prompt);
+        }
+      })
+    );
 
     const input = $("#chatInput");
     input.addEventListener("input", () => {

@@ -15,15 +15,15 @@ ENV DEBIAN_FRONTEND=noninteractive \
     # override lại thành "false" khi `docker run -e PROTONX_ALLOW_ONLINE_WARMUP=false`.
     PROTONX_ALLOW_ONLINE_WARMUP=true
 
-# ===== SWITCH APT TO HTTPS =====
-RUN printf 'deb https://archive.ubuntu.com/ubuntu/ jammy main restricted universe multiverse\n\
+# ===== INSTALL CA CERTIFICATES & SWITCH APT TO HTTPS =====
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends apt-transport-https ca-certificates \
+    && printf 'deb https://archive.ubuntu.com/ubuntu/ jammy main restricted universe multiverse\n\
 deb https://archive.ubuntu.com/ubuntu/ jammy-updates main restricted universe multiverse\n\
 deb https://archive.ubuntu.com/ubuntu/ jammy-backports main restricted universe multiverse\n\
 deb https://security.ubuntu.com/ubuntu/ jammy-security main restricted universe multiverse\n' \
-> /etc/apt/sources.list \
-&& apt-get -o Acquire::https::Verify-Peer=false update \
-&& apt-get install -y --no-install-recommends apt-transport-https ca-certificates \
-&& rm -rf /var/lib/apt/lists/*
+    > /etc/apt/sources.list \
+    && rm -rf /var/lib/apt/lists/*
 
 # ===== SYSTEM DEPENDENCIES =====
 RUN apt-get update && apt-get install -y --no-install-recommends \

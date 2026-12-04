@@ -33,6 +33,7 @@ from tools.banking_calculator import (
     calculate_savings_interest,
     calculate_simple_interest,
     format_vnd,
+    vnd_to_vietnamese_words,
 )
 
 # ─────────────────────────────────────────────────────────────────────────────
@@ -970,17 +971,19 @@ button[data-testid="stBaseButton-pillsActive"] {
         linear-gradient(#FFFFFF, #FFFFFF) padding-box,
         linear-gradient(90deg, #2A58FF 0%, #8E74FF 55%, #F26B8A 100%) border-box !important;
     border: 1.5px solid transparent !important;
-    border-radius: 24px !important;
+    border-radius: 999px !important;
     box-shadow: 0 6px 22px rgba(20, 30, 210, 0.07) !important;
-    padding: 4px 8px 4px 14px !important;
+    padding: 3px 8px 3px 14px !important;
+    align-items: center !important;
+}
+[data-testid="stChatInput"] > div:not(:focus-within) {
+    max-height: 48px !important;
 }
 [data-testid="stChatInput"] > div:focus-within {
     box-shadow: 0 0 0 3px rgba(20, 30, 210, 0.12), 0 8px 26px rgba(20, 30, 210, 0.1) !important;
 }
 [data-testid="stChatInputTextArea"] {
-    min-height: 36px !important;
-    max-height: 96px !important;
-    height: 36px !important;
+    min-height: 38px !important;
     line-height: 1.45 !important;
 }
 [data-testid="stChatInputSubmitButton"] {
@@ -1402,15 +1405,25 @@ def render_chat_view(user_input: str | None = None):
             unsafe_allow_html=True,
         )
     else:
-        c_left, c_right = st.columns([3.8, 1])
+        c_left, c_del, c_right = st.columns([3.2, 0.9, 1.05], vertical_alignment="center")
         with c_left:
             st.markdown(
-                f'<div style="font-size:0.98rem;font-weight:700;padding-top:6px;color:#0B122E">'
+                f'<div style="font-size:0.98rem;font-weight:700;padding-top:4px;color:#0B122E">'
                 f'{session["title"]} '
                 f'<span style="font-size:0.76rem;font-weight:500;color:#64748B">'
                 f'· {len(session["messages"])} tin nhắn</span></div>',
                 unsafe_allow_html=True,
             )
+        with c_del:
+            if st.button("Xóa hội thoại", key="del_cur_sess", width="stretch"):
+                st.session_state.sessions = [
+                    s for s in st.session_state.sessions if s["id"] != session["id"]
+                ]
+                if not st.session_state.sessions:
+                    create_new_session()
+                else:
+                    st.session_state.active_session_id = st.session_state.sessions[0]["id"]
+                st.rerun()
         with c_right:
             st.download_button(
                 "Xuất biên bản",
@@ -1450,6 +1463,11 @@ def render_chat_view(user_input: str | None = None):
         t0 = time.time()
         with st.chat_message("assistant", avatar=":material/auto_awesome:"):
             placeholder = st.empty()
+            placeholder.markdown(
+                '<div style="font-size:0.84rem;color:#64748B;font-style:italic">'
+                'Đang đối chiếu kho văn bản nội bộ MB &amp; tổng hợp phản hồi...</div>',
+                unsafe_allow_html=True,
+            )
             full_text = ""
             references: List[Dict[str, Any]] = []
             error_msg = None
@@ -1556,6 +1574,14 @@ def render_calculator_view():
                 format="%d",
             )
             st.session_state.calc_principal = int(principal)
+            st.markdown(
+                f'<div style="font-size:0.76rem;color:#141ED2;font-weight:600;'
+                f'margin:-4px 0 8px 2px;font-variant-numeric:tabular-nums">'
+                f'{format_vnd(int(principal))} · '
+                f'<span style="font-weight:500;color:#475569">{vnd_to_vietnamese_words(int(principal))}</span>'
+                f'</div>',
+                unsafe_allow_html=True,
+            )
 
             q_amts = {
                 100_000_000: "100 triệu",
@@ -1713,12 +1739,57 @@ def render_calculator_view():
 # ─────────────────────────────────────────────────────────────────────────────
 # VIEW 3: KHO VĂN BẢN & KIỂM SOÁT HIỆU LỰC
 # ─────────────────────────────────────────────────────────────────────────────
+def _fetch_kb_documents(rag_url: str, doc_url: str) -> List[Dict[str, Any]]:
+    docs: List[Dict[str, Any]] = []
+    seen = set()
+    # 1. Try Milvus Document API if running
+    try:
+        r = requests.get(f"{doc_url}/api/v1/documents/urls?limit=200", timeout=1.2)
+        if r.ok:
+            for item in r.json().get("documents", []):
+                did = item.get("document_id", "")
+                if did and did not in seen:
+                    seen.add(did)
+                    docs.append(
+                        {
+                            "document_id": did,
+                            "filename": item.get("filename", did),
+                            "doc_number": item.get("doc_number", ""),
+                            "effective_date": item.get("effective_date", ""),
+                            "effective_status": item.get("effective_status", "active"),
+                            "chunk_count": item.get("chunk_count", "-"),
+                        }
+                    )
+    except Exception:
+        pass
+
+    # 2. Merge Local Grounded Knowledge Base
+    try:
+        r_loc = requests.get(f"{rag_url}/api/local-kb/documents", timeout=3)
+        if r_loc.ok:
+            for item in r_loc.json().get("documents", []):
+                did = item.get("document_id", "")
+                if did and did not in seen:
+                    seen.add(did)
+                    docs.append(item)
+    except Exception:
+        pass
+    return docs
+
+
 def render_documents_view():
+    status_label_map = {
+        "active": "Còn hiệu lực",
+        "amended": "Đã sửa đổi / bổ sung",
+        "draft": "Dự thảo",
+        "expired": "Hết hiệu lực",
+    }
+
     h1, h2 = st.columns([3.2, 1.1], vertical_alignment="center")
     with h1:
         st.markdown(
             '<div class="page-title">Kho văn bản nội bộ MB Bank</div>'
-            '<div class="page-desc">Tải lên thông tư, quyết định, hướng dẫn nghiệp vụ mới và cập nhật trạng thái hiệu lực văn bản.</div>',
+            '<div class="page-desc">Quản trị thông tư, quyết định, hướng dẫn nghiệp vụ và kiểm soát trạng thái hiệu lực văn bản.</div>',
             unsafe_allow_html=True,
         )
     with h2:
@@ -1732,14 +1803,45 @@ def render_documents_view():
             except Exception as e:
                 st.error(f"Không thể kết nối máy chủ: {e}")
 
+    kb_docs = _fetch_kb_documents(st.session_state.rag_url, st.session_state.doc_url)
+
+    # ── DANH MỤC VĂN BẢN HIỆN CÓ TRONG KHO TRI THỨC ────────────────────────
+    with st.container(border=True):
+        active_cnt = sum(1 for d in kb_docs if (d.get("effective_status") or "active") == "active")
+        expired_cnt = sum(1 for d in kb_docs if (d.get("effective_status") or "") == "expired")
+        st.markdown(
+            f'<div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:8px">'
+            f'<span style="font-weight:700;font-size:0.92rem;color:#0B122E">Danh mục văn bản nội bộ hiện có ({len(kb_docs)})</span>'
+            f'<span style="font-size:0.76rem;color:#64748B">'
+            f'<strong style="color:#047857">{active_cnt} còn hiệu lực</strong> · '
+            f'<strong style="color:#DC2626">{expired_cnt} hết hiệu lực</strong></span>'
+            f'</div>',
+            unsafe_allow_html=True,
+        )
+        if kb_docs:
+            table_rows = [
+                {
+                    "Số hiệu": d.get("doc_number") or "—",
+                    "Tên văn bản": d.get("filename") or d.get("document_id"),
+                    "Mã tài liệu": d.get("document_id"),
+                    "Ngày hiệu lực": d.get("effective_date") or "—",
+                    "Trạng thái": status_label_map.get(d.get("effective_status", "active"), d.get("effective_status", "")),
+                    "Số đoạn": d.get("chunk_count", "—"),
+                }
+                for d in kb_docs
+            ]
+            st.dataframe(table_rows, width="stretch", height=210, hide_index=True)
+        else:
+            st.info("Chưa có văn bản nào trong kho. Hãy tải văn bản lên ở biểu mẫu bên dưới.")
+
     col_left, col_right = st.columns([1.2, 1], gap="large")
 
     with col_left:
         with st.container(border=True):
             st.markdown("**Tải lên văn bản mới**")
             uploaded = st.file_uploader(
-                "Chọn hoặc kéo thả file (PDF, DOCX, XLSX, TXT, ảnh scan)",
-                type=["pdf", "docx", "doc", "xlsx", "xls", "txt", "png", "jpg", "jpeg", "tiff"],
+                "Chọn hoặc kéo thả file (PDF, DOCX, XLSX, TXT)",
+                type=["pdf", "docx", "doc", "xlsx", "xls", "txt", "md", "csv", "png", "jpg", "jpeg", "tiff"],
             )
             c1, c2 = st.columns(2)
             doc_id = c1.text_input("Mã tài liệu (tùy chọn)", placeholder="Tự tạo từ tên file")
@@ -1750,16 +1852,11 @@ def render_documents_view():
             eff_status = c4.selectbox(
                 "Trạng thái hiệu lực",
                 ["active", "amended", "draft", "expired"],
-                format_func=lambda x: {
-                    "active": "Còn hiệu lực",
-                    "amended": "Đã sửa đổi / bổ sung",
-                    "draft": "Dự thảo",
-                    "expired": "Hết hiệu lực",
-                }[x],
+                format_func=lambda x: status_label_map[x],
             )
             replaces_id = st.text_input(
                 "Thay thế văn bản cũ (tùy chọn)",
-                placeholder="Văn bản cũ sẽ tự động chuyển sang Hết hiệu lực",
+                placeholder="Mã hoặc số hiệu văn bản cũ sẽ tự chuyển sang Hết hiệu lực",
             )
 
             if st.button("Xử lý & lưu vào kho tri thức", type="primary", width="stretch"):
@@ -1767,73 +1864,132 @@ def render_documents_view():
                     st.warning("Vui lòng chọn file tài liệu trước khi tải lên.")
                 else:
                     with st.spinner("Đang trích xuất nội dung và lưu trữ..."):
-                        try:
-                            data = {"effective_status": eff_status}
-                            if doc_id.strip():
-                                data["document_id"] = doc_id.strip()
-                            if doc_num.strip():
-                                data["doc_number"] = doc_num.strip()
-                            if eff_date:
-                                data["effective_date"] = eff_date.strftime("%Y-%m-%d")
-                            if replaces_id.strip():
-                                data["replaces_doc_id"] = replaces_id.strip()
+                        data = {"effective_status": eff_status}
+                        if doc_id.strip():
+                            data["document_id"] = doc_id.strip()
+                        if doc_num.strip():
+                            data["doc_number"] = doc_num.strip()
+                        if eff_date:
+                            data["effective_date"] = eff_date.strftime("%Y-%m-%d")
+                        if replaces_id.strip():
+                            data["replaces_doc_id"] = replaces_id.strip()
 
+                        saved_ok = False
+                        # 1. Try full OCR/Milvus Document API first; fallback seamlessly to Local Grounded KB
+                        try:
                             resp = requests.post(
                                 f"{st.session_state.doc_url}/api/v1/process-document",
                                 files={"file": (uploaded.name, uploaded.getvalue())},
                                 data=data,
-                                timeout=300,
+                                timeout=(2.0, 300.0),
                             )
                             if resp.ok:
                                 body = resp.json()
                                 stats = body.get("processing_stats", {})
                                 info = body.get("document_info", {})
                                 st.success(
-                                    f"Đã lưu tài liệu `{info.get('document_id')}` "
+                                    f"Đã lưu tài liệu `{info.get('document_id')}` vào Milvus "
                                     f"({stats.get('stored_in_milvus', 0)}/{stats.get('total_chunks', 0)} đoạn)."
                                 )
                                 requests.post(f"{st.session_state.rag_url}/hybrid-index/refresh", timeout=3)
-                            else:
-                                st.error(f"Lỗi {resp.status_code}: {resp.text[:250]}")
-                        except Exception as e:
-                            st.error(f"Chưa kết nối được dịch vụ nạp tài liệu: {e}")
+                                saved_ok = True
+                        except Exception:
+                            pass
+
+                        if not saved_ok:
+                            try:
+                                resp_loc = requests.post(
+                                    f"{st.session_state.rag_url}/api/local-kb/upload",
+                                    files={"file": (uploaded.name, uploaded.getvalue())},
+                                    data=data,
+                                    timeout=60,
+                                )
+                                if resp_loc.ok:
+                                    body = resp_loc.json()
+                                    stats = body.get("processing_stats", {})
+                                    info = body.get("document_info", {})
+                                    st.success(
+                                        f"Đã lưu văn bản `{info.get('document_id')}` "
+                                        f"({stats.get('total_chunks', 0)} đoạn) vào kho tri thức nội bộ."
+                                    )
+                                    time.sleep(0.4)
+                                    st.rerun()
+                                else:
+                                    st.error(f"Không thể xử lý file: {resp_loc.text[:250]}")
+                            except Exception as e:
+                                st.error(f"Lỗi kết nối máy chủ xử lý văn bản: {e}")
 
     with col_right:
         with st.container(border=True):
             st.markdown("**Cập nhật trạng thái hiệu lực**")
-            upd_id = st.text_input("Mã tài liệu cần cập nhật", placeholder="VD: qd_102_2023_mb")
+            doc_options = [d["document_id"] for d in kb_docs] + ["__custom__"]
+            doc_labels = {
+                d["document_id"]: f"{d.get('doc_number') or d['document_id']} — {d.get('filename') or d['document_id']}"
+                for d in kb_docs
+            }
+            doc_labels["__custom__"] = "Nhập mã tài liệu khác..."
+            picked_doc = st.selectbox(
+                "Chọn văn bản cần cập nhật",
+                options=doc_options,
+                format_func=lambda k: doc_labels.get(k, k),
+            )
+            upd_id = (
+                st.text_input("Nhập mã tài liệu", placeholder="VD: qd_01_2025_mb_khcn")
+                if picked_doc == "__custom__"
+                else picked_doc
+            )
+
             u1, u2 = st.columns(2)
             new_st = u1.selectbox(
                 "Trạng thái mới",
                 ["expired", "amended", "active", "draft"],
-                format_func=lambda x: {
-                    "expired": "Hết hiệu lực",
-                    "amended": "Đã sửa đổi",
-                    "active": "Còn hiệu lực",
-                    "draft": "Dự thảo",
-                }[x],
+                format_func=lambda x: status_label_map[x],
             )
             new_dt = u2.date_input("Ngày áp dụng", value=None, key="upd_eff_dt")
-            if st.button("Cập nhật hiệu lực", width="stretch"):
+            b_upd, b_del = st.columns([1.6, 1])
+            if b_upd.button("Cập nhật hiệu lực", width="stretch"):
                 if not upd_id.strip():
-                    st.warning("Vui lòng nhập mã tài liệu cần cập nhật.")
+                    st.warning("Vui lòng chọn hoặc nhập mã tài liệu.")
                 else:
+                    payload = {"effective_status": new_st}
+                    if new_dt:
+                        payload["effective_date"] = new_dt.strftime("%Y-%m-%d")
+                    updated_ok = False
                     try:
-                        payload = {"effective_status": new_st}
-                        if new_dt:
-                            payload["effective_date"] = new_dt.strftime("%Y-%m-%d")
                         r = requests.patch(
                             f"{st.session_state.doc_url}/api/v1/document/status/{upd_id.strip()}",
                             json=payload,
-                            timeout=15,
+                            timeout=(1.5, 15.0),
                         )
                         if r.ok:
-                            st.success(f"Đã cập nhật trạng thái cho `{upd_id}`.")
-                            requests.post(f"{st.session_state.rag_url}/hybrid-index/refresh", timeout=3)
-                        else:
-                            st.error(f"Lỗi {r.status_code}: {r.text[:200]}")
+                            updated_ok = True
+                    except Exception:
+                        pass
+                    try:
+                        r_loc = requests.patch(
+                            f"{st.session_state.rag_url}/api/local-kb/status/{upd_id.strip()}",
+                            json=payload,
+                            timeout=10,
+                        )
+                        if r_loc.ok:
+                            updated_ok = True
+                    except Exception:
+                        pass
+
+                    if updated_ok:
+                        st.success(f"Đã cập nhật trạng thái `{upd_id}`.")
+                        time.sleep(0.3)
+                        st.rerun()
+                    else:
+                        st.error(f"Không tìm thấy văn bản `{upd_id}` để cập nhật.")
+
+            if b_del.button("Xóa văn bản", width="stretch"):
+                if upd_id.strip():
+                    try:
+                        requests.delete(f"{st.session_state.rag_url}/api/local-kb/document/{upd_id.strip()}", timeout=10)
+                        st.rerun()
                     except Exception as e:
-                        st.error(f"Chưa kết nối được dịch vụ nạp tài liệu: {e}")
+                        st.error(f"Không thể xóa: {e}")
 
         with st.container(border=True):
             st.markdown("**Thêm nhanh câu hỏi thường gặp (FAQ)**")
@@ -1843,18 +1999,31 @@ def render_documents_view():
                 if not fq.strip() or not fa.strip():
                     st.warning("Vui lòng nhập đầy đủ câu hỏi và câu trả lời.")
                 else:
+                    saved_faq = False
                     try:
                         r = requests.post(
                             f"{st.session_state.doc_url}/api/v1/faq/add",
                             json={"question": fq.strip(), "answer": fa.strip()},
-                            timeout=15,
+                            timeout=(1.5, 15.0),
                         )
                         if r.ok:
                             st.success(f"Đã lưu FAQ `{r.json().get('faq_id')}`.")
-                        else:
-                            st.error(f"Lỗi {r.status_code}: {r.text[:200]}")
-                    except Exception as e:
-                        st.error(f"Chưa kết nối được dịch vụ nạp tài liệu: {e}")
+                            saved_faq = True
+                    except Exception:
+                        pass
+                    if not saved_faq:
+                        try:
+                            r_loc = requests.post(
+                                f"{st.session_state.rag_url}/api/local-kb/faq",
+                                json={"question": fq.strip(), "answer": fa.strip()},
+                                timeout=10,
+                            )
+                            if r_loc.ok:
+                                st.success(f"Đã lưu FAQ `{r_loc.json().get('faq_id')}` vào kho tri thức nội bộ.")
+                            else:
+                                st.error(f"Lỗi: {r_loc.text[:200]}")
+                        except Exception as e:
+                            st.error(f"Lỗi kết nối máy chủ: {e}")
 
 
 # ─────────────────────────────────────────────────────────────────────────────

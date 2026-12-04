@@ -14,6 +14,7 @@ Nâng cấp v6.1:
   - Kiểm tra giới hạn dung lượng MAX_FILE_SIZE và dùng cấu hình chuẩn từ config.py.
 """
 
+from contextlib import asynccontextmanager
 from fastapi import FastAPI, File, UploadFile, HTTPException, Form
 from fastapi.middleware.cors import CORSMiddleware
 from starlette.concurrency import run_in_threadpool
@@ -306,8 +307,8 @@ def _delete_url_from_milvus(document_id: str) -> bool:
 # STARTUP
 # =====================================================================
 
-@app.on_event("startup")
-async def startup_event():
+@asynccontextmanager
+async def lifespan(_app: FastAPI):
     try:
         await milvus_manager.initialize()
         _get_minio_client()
@@ -322,6 +323,10 @@ async def startup_event():
         logger.info(f"   OCR Lang             : {config.OCR_LANG}")
     except Exception as e:
         logger.error(f"⚠️ Startup warning: {e}")
+    yield
+
+
+app.router.lifespan_context = lifespan
 
 
 # =====================================================================

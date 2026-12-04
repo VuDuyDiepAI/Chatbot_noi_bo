@@ -1,16 +1,18 @@
 # RAG_Core/api/main.py
 
+from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import AsyncIterator, List, Optional
 import asyncio
 import json
 import logging
 
-from fastapi import FastAPI, HTTPException
+from fastapi import FastAPI, File, Form, HTTPException, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 import httpx
+from pydantic import BaseModel
 
 from .schemas import (
     CalculationRequest,
@@ -20,6 +22,7 @@ from .schemas import (
     HealthResponse,
 )
 from config.settings import settings
+from services.local_kb_service import local_kb_service
 from tools.banking_calculator import (
     MB_PRODUCT_RATES,
     calculate_annuity_loan,
@@ -29,6 +32,7 @@ from tools.banking_calculator import (
     extract_financial_params_regex,
     format_calculation_markdown,
     lookup_mb_product,
+    vnd_to_vietnamese_words,
 )
 from utils.text_utils import strip_accents
 
@@ -54,13 +58,31 @@ except Exception as _dep_err:
     RAGWorkflow = None
     _RAG_DEPS_READY = False
 
+rag_workflow = None
+
+
+@asynccontextmanager
+async def lifespan(_app: FastAPI):
+    global rag_workflow
+    if not _RAG_DEPS_READY or RAGWorkflow is None:
+        logger.info("ℹ️ Running in Grounded Local KB + Calculator mode (Milvus dependencies not active)")
+    else:
+        try:
+            rag_workflow = RAGWorkflow()
+            logger.info("✅ RAG Workflow initialized successfully")
+        except Exception as e:
+            logger.error(f"⚠️ Failed to initialize RAG Workflow: {e}")
+    yield
+
+
 app = FastAPI(
     title="MB Bank Internal Digital AI API",
     description=(
         "API trợ lý AI nội bộ Ngân hàng TMCP Quân đội (MB Bank) — Routing RAG Workflow với Hybrid Search, "
         "Corrective RAG, kiểm soát hiệu lực văn bản và công cụ tính toán tài chính"
     ),
-    version="3.2.0",
+    version="3.3.0",
+    lifespan=lifespan,
 )
 
 app.add_middleware(
@@ -71,26 +93,13 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
-# Mount built-in Web Workspace UI
+# Mount built-in Web Workspace UI & Shared Brand Assets
 FRONTEND_DIR = Path(__file__).resolve().parent.parent / "frontend"
+ASSETS_DIR = Path(__file__).resolve().parent.parent / "assets"
+if ASSETS_DIR.is_dir():
+    app.mount("/ui/assets", StaticFiles(directory=str(ASSETS_DIR)), name="ui-assets")
 if FRONTEND_DIR.is_dir():
     app.mount("/ui/static", StaticFiles(directory=str(FRONTEND_DIR)), name="ui-static")
-
-rag_workflow = None
-
-
-@app.on_event("startup")
-async def startup_event():
-    global rag_workflow
-    if not _RAG_DEPS_READY or RAGWorkflow is None:
-        logger.warning("⚠️ Running in lightweight UI/Calculator mode (RAG dependencies missing)")
-        return
-    try:
-        rag_workflow = RAGWorkflow()
-        logger.info("✅ RAG Workflow initialized successfully")
-        logger.info("✅ Document URL service initialized")
-    except Exception as e:
-        logger.error(f"⚠️ Failed to initialize RAG Workflow: {e}")
 
 
 @app.get("/ui", include_in_schema=False)
@@ -270,25 +279,41 @@ def _try_deterministic_calculation(question: str) -> Optional[dict]:
     return None
 
 
-def _build_mb_ollama_messages(question: str, history: List) -> List[dict]:
-    rate_lines = [
-        f"- {info['name']}: {info['annual_rate_pct']:.2f}%/năm (tối đa {info['max_term_months']} tháng) — {info['note']}"
-        for info in MB_PRODUCT_RATES.values()
-    ]
+def _build_grounded_ollama_messages(
+    question: str,
+    history: List,
+    chunks: List[dict],
+    faqs: List[dict],
+) -> List[dict]:
+    """Strict Grounded RAG prompt: LLM may ONLY synthesize from verified internal MB excerpts."""
+    context_blocks = []
+    for idx, f in enumerate(faqs, 1):
+        context_blocks.append(
+            f"[FAQ #{idx}] Câu hỏi chuẩn: {f.get('question','')}\nTrả lời chuẩn: {f.get('answer','')}"
+        )
+    for idx, ch in enumerate(chunks, 1):
+        code_lbl = f"Số hiệu: {ch.get('doc_number')} | " if ch.get("doc_number") else ""
+        context_blocks.append(
+            f"[Văn bản #{idx}] {code_lbl}Tài liệu: {ch.get('filename')} | "
+            f"Mục: {ch.get('section_path','')} | Trang {ch.get('page_num', 1)} | "
+            f"Trạng thái: {ch.get('effective_status','active')}\n"
+            f"Nội dung: {ch.get('content','')}"
+        )
+
+    joined_context = "\n\n".join(context_blocks)
     system_prompt = (
         f"Bạn là {settings.ASSISTANT_NAME} của {settings.BANK_FULL_NAME}.\n"
-        "Phong cách: chuyên nghiệp, chuẩn xác, rõ ràng, súc tích bằng tiếng Việt, trình bày Markdown có đề mục và gạch đầu dòng dễ đọc.\n"
-        "Biểu lãi suất tham khảo hiện có trong hệ thống MB:\n"
-        + "\n".join(rate_lines)
-        + f"\n- Tổng đài hỗ trợ nội bộ MB: {settings.SUPPORT_PHONE}\n\n"
-        "Nguyên tắc bắt buộc:\n"
-        "1. Không tự bịa số hiệu thông tư, số quyết định hoặc ngày ban hành cụ thể khi chưa được gắn kho văn bản Milvus.\n"
-        "2. Với câu hỏi quy trình/chính sách nội bộ MB (tín dụng cá nhân, SME MB Biz, phân quyền BIZ MBBank, hồ sơ vay), "
-        "hãy trình bày đầy đủ khung nghiệp vụ chuẩn thực tiễn của ngân hàng thương mại / MB Bank và nhắc cán bộ đối chiếu văn bản điều hành hiện hành tại đơn vị khi trình phê duyệt.\n"
-        "3. Nếu câu hỏi liên quan tính lãi vay chi tiết theo từng kỳ, gợi ý thêm cán bộ dùng mục 'Tính lãi & Khoản vay' để xuất bảng Excel CSV."
+        "QUY TẮC BẮT BUỘC CỦA TRỢ LÝ NỘI BỘ NGÂN HÀNG:\n"
+        "1. CHỈ ĐƯỢC PHÉP trả lời dựa trên thông tin có trong phần 'TÀI LIỆU NỘI BỘ MB BANK' dưới đây.\n"
+        "2. TUYỆT ĐỐI KHÔNG tự suy diễn, không lấy kiến thức bên ngoài internet để bịa thêm hạn mức, lãi suất hay quy định không có trong đoạn trích.\n"
+        "3. Luôn trích dẫn rõ Số hiệu văn bản (ví dụ: `(Theo 01/2025/QĐ-MB)`) ngay sau thông tin quy định.\n"
+        "4. Nếu người dùng hỏi một chi tiết vượt ngoài nội dung đoạn trích hiện có, hãy nêu rõ phần đã có trong văn bản và báo phần chi tiết kia chưa có trong tài liệu được nạp.\n"
+        "5. Trình bày tiếng Việt chuyên nghiệp, rõ ràng bằng Markdown.\n\n"
+        f"=== TÀI LIỆU NỘI BỘ MB BANK ===\n{joined_context}\n==============================="
     )
+
     messages: List[dict] = [{"role": "system", "content": system_prompt}]
-    for item in (history or [])[-10:]:
+    for item in (history or [])[-6:]:
         if isinstance(item, dict):
             role = item.get("role")
             content = (item.get("content") or "").strip()
@@ -303,6 +328,58 @@ def _build_mb_ollama_messages(question: str, history: List) -> List[dict]:
     return messages
 
 
+def _format_grounded_fallback_markdown(chunks: List[dict], faqs: List[dict]) -> str:
+    """Deterministic grounded synthesis from internal MB documents when Ollama tunnel is offline."""
+    parts: List[str] = []
+    for f in faqs:
+        parts.append(f"### Giải đáp nghiệp vụ nội bộ MB\n\n{f.get('answer', '')}")
+    for ch in chunks:
+        num = ch.get("doc_number")
+        head = ch.get("section_path") or ch.get("filename") or "Trích lục văn bản nội bộ MB"
+        cite = f" — `{num}`" if num else ""
+        parts.append(f"### {head}{cite}\n\n{ch.get('content', '')}")
+    parts.append(
+        "\n> *Trích xuất trực tiếp từ kho văn bản nội bộ MB Bank còn hiệu lực. "
+        "Vui lòng đối chiếu bản gốc văn bản điều hành khi trình phê duyệt.*"
+    )
+    return "\n\n".join(parts)
+
+
+def _build_local_references(chunks: List[dict], faqs: List[dict]) -> List[dict]:
+    refs: List[dict] = []
+    seen = set()
+    for f in faqs:
+        fid = f.get("faq_id", "faq_mb")
+        if fid not in seen:
+            seen.add(fid)
+            refs.append(
+                {
+                    "document_id": fid,
+                    "type": "FAQ",
+                    "description": f.get("question", "FAQ nội bộ MB Bank"),
+                    "effective_status": "active",
+                }
+            )
+    for ch in chunks:
+        did = ch.get("document_id", "")
+        if did and did not in seen:
+            seen.add(did)
+            refs.append(
+                {
+                    "document_id": did,
+                    "type": "DOCUMENT",
+                    "filename": ch.get("filename", did),
+                    "description": ch.get("filename", did),
+                    "doc_number": ch.get("doc_number", ""),
+                    "effective_date": ch.get("effective_date", ""),
+                    "effective_status": ch.get("effective_status", "active"),
+                    "section_path": ch.get("section_path", ""),
+                    "page_num": ch.get("page_num", 1),
+                }
+            )
+    return refs
+
+
 def _get_live_ollama_url() -> Optional[str]:
     url = (settings.OLLAMA_URL or "").strip().rstrip("/")
     if not url or "host.docker.internal" in url:
@@ -310,142 +387,73 @@ def _get_live_ollama_url() -> Optional[str]:
     return url
 
 
-async def _stream_direct_ollama(question: str, history: List) -> AsyncIterator[str]:
-    ollama_url = _get_live_ollama_url()
-    if not ollama_url:
-        async for ev in _stream_static_result(_handle_lightweight_chat(question)):
-            yield ev
-        return
-
-    start_chunk = {"type": "start", "content": None, "references": None, "status": "processing"}
-    yield f"data: {json.dumps(start_chunk, ensure_ascii=False)}\n\n"
-
-    payload = {
-        "model": settings.LLM_MODEL,
-        "messages": _build_mb_ollama_messages(question, history),
-        "stream": True,
-        "options": {"temperature": 0.2},
-    }
-
-    streamed_any = False
-    try:
-        timeout = httpx.Timeout(connect=15.0, read=120.0, write=30.0, pool=15.0)
-        async with httpx.AsyncClient(timeout=timeout) as client:
-            async with client.stream("POST", f"{ollama_url}/api/chat", json=payload) as resp:
-                resp.raise_for_status()
-                async for line in resp.aiter_lines():
-                    if not line:
-                        continue
-                    try:
-                        data = json.loads(line)
-                    except json.JSONDecodeError:
-                        continue
-                    delta = (data.get("message") or {}).get("content") or data.get("response") or ""
-                    if delta:
-                        streamed_any = True
-                        chunk_data = {"type": "chunk", "content": delta, "references": None, "status": None}
-                        yield f"data: {json.dumps(chunk_data, ensure_ascii=False)}\n\n"
-                    if data.get("done"):
-                        break
-
-        refs = [
-            {
-                "document_id": f"ollama_{settings.LLM_MODEL}",
-                "type": "TOOL",
-                "description": f"Mô hình AI MB ({settings.LLM_MODEL}) · Kết nối trực tiếp Colab GPU",
-                "effective_status": "active",
-            }
-        ]
-        ref_chunk = {"type": "references", "content": None, "references": refs, "status": None}
-        yield f"data: {json.dumps(ref_chunk, ensure_ascii=False)}\n\n"
-        end_chunk = {"type": "end", "content": None, "references": None, "status": "SUCCESS"}
-        yield f"data: {json.dumps(end_chunk, ensure_ascii=False)}\n\n"
-    except Exception as e:
-        logger.warning(f"⚠️ Direct Ollama streaming failed ({ollama_url}): {e}")
-        if not streamed_any:
-            fallback = _handle_lightweight_chat(question)
-            if fallback.get("status") == "LOCAL_MODE":
-                fallback["answer"] = (
-                    f"### Không kết nối được tới máy chủ model Colab (`{settings.LLM_MODEL}`)\n\n"
-                    f"Địa chỉ cấu hình hiện tại: `{ollama_url}`.\n\n"
-                    f"Chi tiết: `{e}`\n\n"
-                    "Vui lòng kiểm tra tab Google Colab còn đang chạy Ô 3 (`cloudflared`) và cập nhật lại `OLLAMA_URL` trong file `.env` nếu link tunnel đã đổi."
-                )
-            for line in (fallback.get("answer") or "").splitlines(keepends=True):
-                yield f"data: {json.dumps({'type': 'chunk', 'content': line, 'references': None, 'status': None}, ensure_ascii=False)}\n\n"
-            yield f"data: {json.dumps({'type': 'end', 'content': None, 'references': None, 'status': 'DEGRADED'}, ensure_ascii=False)}\n\n"
-        else:
-            yield f"data: {json.dumps({'type': 'end', 'content': None, 'references': None, 'status': 'PARTIAL'}, ensure_ascii=False)}\n\n"
-
-
-async def _call_direct_ollama(question: str, history: List) -> dict:
-    ollama_url = _get_live_ollama_url()
-    if not ollama_url:
-        return _handle_lightweight_chat(question)
-    payload = {
-        "model": settings.LLM_MODEL,
-        "messages": _build_mb_ollama_messages(question, history),
-        "stream": False,
-        "options": {"temperature": 0.2},
-    }
-    try:
-        timeout = httpx.Timeout(connect=15.0, read=120.0, write=30.0, pool=15.0)
-        async with httpx.AsyncClient(timeout=timeout) as client:
-            resp = await client.post(f"{ollama_url}/api/chat", json=payload)
-            resp.raise_for_status()
-            data = resp.json()
-            answer = ((data.get("message") or {}).get("content") or data.get("response") or "").strip()
-            if answer:
-                return {
-                    "answer": answer,
-                    "references": [
-                        {
-                            "document_id": f"ollama_{settings.LLM_MODEL}",
-                            "type": "TOOL",
-                            "description": f"Mô hình AI MB ({settings.LLM_MODEL}) · Kết nối trực tiếp Colab GPU",
-                            "effective_status": "active",
-                        }
-                    ],
-                    "status": "SUCCESS",
-                }
-    except Exception as e:
-        logger.warning(f"⚠️ Direct Ollama invoke failed ({ollama_url}): {e}")
-    return _handle_lightweight_chat(question)
-
-
-def _handle_lightweight_chat(question: str) -> dict:
+def _resolve_strict_local_route(question: str, history: List, include_expired: bool = False) -> dict:
     """
-    Chế độ cục bộ khi chưa bật Milvus / Ollama:
-    - Vẫn tính toán tài chính chính xác (Python Decimal) cho câu hỏi vay/gửi tiết kiệm.
-    - Trả lời bảng lãi suất tham khảo & chào hỏi.
-    - Hướng dẫn rõ ràng với câu hỏi cần tra cứu kho văn bản Milvus.
+    Strict Internal Banking Router & Grounded Retrieval:
+      - HELLO: chào hỏi / giới thiệu
+      - CALCULATOR: tính toán tài chính chính xác bằng Python Decimal
+      - OTHER: chặn cứng câu hỏi ngoài phạm vi nghiệp vụ MB Bank
+      - RATES: bảng lãi suất tham khảo MB Bank
+      - GROUNDED: tìm thấy văn bản/FAQ nội bộ MB còn hiệu lực -> cho phép tổng hợp có trích dẫn
+      - NOT_ENOUGH_INFO: câu hỏi trong ngành nhưng chưa có văn bản nội bộ khớp -> từ chối an toàn, không bịa
     """
     q_norm = strip_accents((question or "").lower()).strip()
 
-    # 1. Tính toán tài chính trực tiếp bằng regex + Python Decimal
+    # 1. Exact Python Decimal Calculator
     calc_direct = _try_deterministic_calculation(question)
     if calc_direct:
-        return calc_direct
+        return {"mode": "STATIC", "result": calc_direct}
 
-    # 2. Chào hỏi / giới thiệu
-    greet_words = ("xin chao", "chao ban", "hello", "hi ", "ban la ai", "ban co the lam gi")
-    if q_norm in ("hi", "hello", "chao") or any(w in q_norm for w in greet_words):
+    # 2. Greetings / Assistant Identity
+    greet_words = ("xin chao", "chao ban", "chao buoi", "hello", "ban la ai", "ban co the lam gi", "cam on")
+    if q_norm in ("hi", "hello", "chao", "xin chao") or any(w in q_norm for w in greet_words):
         return {
-            "answer": (
-                f"Xin chào! Tôi là **{settings.ASSISTANT_NAME}**.\n\n"
-                "Tôi có thể hỗ trợ bạn:\n"
-                "- **Tra cứu quy định, thông tư, quy trình nghiệp vụ nội bộ MB Bank** kèm trích dẫn nguồn và hiệu lực văn bản.\n"
-                "- **Tính toán lãi vay, lịch trả nợ dư nợ giảm dần / EMI và lãi tiết kiệm** chính xác tuyệt đối.\n\n"
-                "Bạn có thể thử hỏi ngay: *\"Vay mua nhà 500 triệu trong 60 tháng theo dư nợ giảm dần mỗi tháng trả bao nhiêu?\"*"
-            ),
-            "references": [],
-            "status": "SUCCESS",
+            "mode": "STATIC",
+            "result": {
+                "answer": (
+                    f"Xin chào! Tôi là **{settings.ASSISTANT_NAME}** của **{settings.BANK_FULL_NAME}**.\n\n"
+                    "Tôi hoạt động theo chế độ **kiểm soát nội bộ nghiêm ngặt** — chỉ phản hồi dựa trên:\n"
+                    "- **Kho văn bản quy định, quy trình nghiệp vụ nội bộ MB Bank còn hiệu lực** (kèm trích dẫn số hiệu văn bản).\n"
+                    "- **Công cụ tính lãi vay & tiền gửi chính xác tuyệt đối** theo biểu lãi suất tham khảo MB.\n\n"
+                    "Bạn có thể tra cứu quy định vay mua nhà (`01/2025/QĐ-MB`), quy trình SME MB Biz (`18/2025/QĐ-MB`), "
+                    "phân quyền BIZ MBBank (`09/2025/HD-MB`), hoặc tải thêm văn bản mới tại mục **Kho văn bản**."
+                ),
+                "references": [],
+                "status": "SUCCESS",
+            },
         }
 
-    # 3. Tra cứu nhanh biểu lãi suất tham khảo MB Bank
-    if any(k in q_norm for k in ("lai suat", "goi vay", "san pham", "tiet kiem")):
+    # 3. Strict Out-of-Scope Guardrail (reject non-banking topics immediately)
+    if local_kb_service.is_out_of_scope(question, history):
+        return {
+            "mode": "STATIC",
+            "result": {
+                "answer": (
+                    f"Xin lỗi, tôi là **{settings.ASSISTANT_NAME}** nên **chỉ hỗ trợ các nghiệp vụ trong phạm vi Ngân hàng TMCP Quân đội (MB Bank)** "
+                    "(tra cứu văn bản quy định, sản phẩm tín dụng, tiền gửi, quy trình thẩm định, ngân hàng số BIZ/App MBBank và tính toán khoản vay).\n\n"
+                    "Yêu cầu hiện tại nằm ngoài phạm vi nghiệp vụ nội bộ nên tôi xin phép không phản hồi. "
+                    "Bạn vui lòng đặt câu hỏi liên quan đến công việc hoặc văn bản nội bộ MB Bank nhé."
+                ),
+                "references": [],
+                "status": "OUT_OF_SCOPE",
+            },
+        }
+
+    # 4. Search Grounded Internal Documents & FAQs FIRST
+    grounded = local_kb_service.search_grounded(
+        question=question,
+        history=history,
+        include_expired=include_expired,
+        top_k=3,
+    )
+    chunks = grounded.get("chunks") or []
+    faqs = grounded.get("faqs") or []
+
+    # 5. Reference Rate Table (if asking directly about interest rates and no specific policy doc overrides)
+    asking_rates_only = any(k in q_norm for k in ("bieu lai suat", "bang lai suat", "lai suat tham khao", "lai suat tiet kiem", "lai suat cac goi"))
+    if asking_rates_only or (not chunks and not faqs and any(k in q_norm for k in ("lai suat", "tiet kiem"))):
         prog = lookup_mb_product(question)
-        if prog:
+        if prog and not any(k in q_norm for k in ("bieu lai suat", "bang lai suat", "tat ca")):
             ans = (
                 f"### Lãi suất tham khảo — {prog['name']}\n"
                 f"- **Lãi suất/năm**: **{prog['annual_rate_pct']:.2f}%/năm** ({prog['monthly_rate_pct']:.2f}%/tháng)\n"
@@ -468,31 +476,144 @@ def _handle_lightweight_chat(question: str) -> dict:
                 + "\n\n> *Lưu ý: Số liệu mang tính tham khảo; đối chiếu biểu lãi suất điều hành hiện hành của MB khi trình duyệt.*"
             )
         return {
-            "answer": ans,
-            "references": [
-                {
-                    "document_id": "mb_reference_rates",
-                    "type": "TOOL",
-                    "description": "Biểu lãi suất tham khảo sản phẩm MB Bank",
-                    "effective_status": "active",
-                }
-            ],
-            "status": "SUCCESS",
+            "mode": "STATIC",
+            "result": {
+                "answer": ans,
+                "references": [
+                    {
+                        "document_id": "mb_reference_rates",
+                        "type": "TOOL",
+                        "description": "Biểu lãi suất tham khảo sản phẩm MB Bank",
+                        "effective_status": "active",
+                    }
+                ],
+                "status": "SUCCESS",
+            },
         }
 
-    # 4. Câu hỏi cần tra cứu kho văn bản Milvus + LLM Ollama
+    # 6. Grounded Internal Documents Found -> Synthesize ONLY from verified chunks
+    if chunks or faqs:
+        return {
+            "mode": "GROUNDED_RAG",
+            "chunks": chunks,
+            "faqs": faqs,
+            "references": _build_local_references(chunks, faqs),
+        }
+
+    # 7. In-scope banking question BUT no internal document exists in KB -> Strict Safe Refusal (Zero Hallucination)
     return {
-        "answer": (
-            "### Chế độ ngoại tuyến (chưa kết nối kho văn bản Milvus / Ollama)\n\n"
-            "Câu hỏi này cần truy xuất kho văn bản nội bộ MB Bank từ **Milvus** và tổng hợp bằng **Ollama (`gpt-oss:20b`)**, "
-            "hiện chưa được khởi động trên máy.\n\n"
-            "**Những tính năng hoạt động ngay lập tức:**\n"
-            "- Hỏi tính lãi vay trực tiếp tại đây, ví dụ: *\"Vay mua nhà 500 triệu trong 60 tháng mỗi tháng trả bao nhiêu?\"*\n"
-            "- Tra cứu biểu lãi suất tham khảo hoặc mở mục **Tính lãi & Khoản vay** để xem lịch trả nợ chi tiết và xuất CSV.\n\n"
-            "**Để bật đầy đủ tra cứu văn bản nội bộ:** chạy `docker compose up -d` và đảm bảo Ollama đang chạy `gpt-oss:20b`."
-        ),
-        "references": [],
-        "status": "LOCAL_MODE",
+        "mode": "STATIC",
+        "result": {
+            "answer": (
+                "### Chưa tìm thấy văn bản quy định nội bộ còn hiệu lực\n\n"
+                "Hệ thống đã tra cứu kho tri thức nội bộ MB Bank nhưng **chưa có văn bản còn hiệu lực quy định về nội dung này** "
+                "(hoặc văn bản liên quan đã chuyển sang trạng thái *Hết hiệu lực*).\n\n"
+                "**Để đảm bảo tuân thủ nghiệp vụ ngân hàng, Trợ lý AI không tự suy đoán thông tin ngoài văn bản.** Bạn có thể:\n"
+                "- Tải thông tư/quyết định/hướng dẫn liên quan lên mục **Kho văn bản** ở thanh bên trái để tra cứu ngay.\n"
+                f"- Liên hệ tổng đài hỗ trợ nội bộ MB **{settings.SUPPORT_PHONE}** để được cung cấp văn bản điều hành mới nhất."
+            ),
+            "references": [],
+            "status": "NOT_ENOUGH_INFO",
+        },
+    }
+
+
+async def _stream_grounded_local_rag(
+    question: str,
+    history: List,
+    include_expired: bool = False,
+) -> AsyncIterator[str]:
+    decision = _resolve_strict_local_route(question, history, include_expired=include_expired)
+    if decision["mode"] == "STATIC":
+        async for ev in _stream_static_result(decision["result"]):
+            yield ev
+        return
+
+    chunks = decision["chunks"]
+    faqs = decision["faqs"]
+    refs = decision["references"]
+    ollama_url = _get_live_ollama_url()
+
+    start_chunk = {"type": "start", "content": None, "references": None, "status": "processing"}
+    yield f"data: {json.dumps(start_chunk, ensure_ascii=False)}\n\n"
+
+    streamed_any = False
+    if ollama_url:
+        payload = {
+            "model": settings.LLM_MODEL,
+            "messages": _build_grounded_ollama_messages(question, history, chunks, faqs),
+            "stream": True,
+            "options": {"temperature": 0.1},
+        }
+        try:
+            timeout = httpx.Timeout(connect=8.0, read=120.0, write=20.0, pool=10.0)
+            async with httpx.AsyncClient(timeout=timeout) as client:
+                async with client.stream("POST", f"{ollama_url}/api/chat", json=payload) as resp:
+                    resp.raise_for_status()
+                    async for line in resp.aiter_lines():
+                        if not line:
+                            continue
+                        try:
+                            data = json.loads(line)
+                        except json.JSONDecodeError:
+                            continue
+                        delta = (data.get("message") or {}).get("content") or data.get("response") or ""
+                        if delta:
+                            streamed_any = True
+                            yield f"data: {json.dumps({'type': 'chunk', 'content': delta, 'references': None, 'status': None}, ensure_ascii=False)}\n\n"
+                        if data.get("done"):
+                            break
+        except Exception as e:
+            logger.info(f"ℹ️ Ollama endpoint unavailable ({e}); using direct grounded excerpt synthesis.")
+
+    if not streamed_any:
+        fallback_md = _format_grounded_fallback_markdown(chunks, faqs)
+        for line in fallback_md.splitlines(keepends=True):
+            yield f"data: {json.dumps({'type': 'chunk', 'content': line, 'references': None, 'status': None}, ensure_ascii=False)}\n\n"
+            await asyncio.sleep(0.008)
+
+    if refs:
+        yield f"data: {json.dumps({'type': 'references', 'content': None, 'references': refs, 'status': None}, ensure_ascii=False)}\n\n"
+    yield f"data: {json.dumps({'type': 'end', 'content': None, 'references': None, 'status': 'SUCCESS'}, ensure_ascii=False)}\n\n"
+
+
+async def _call_grounded_local_rag(
+    question: str,
+    history: List,
+    include_expired: bool = False,
+) -> dict:
+    decision = _resolve_strict_local_route(question, history, include_expired=include_expired)
+    if decision["mode"] == "STATIC":
+        return decision["result"]
+
+    chunks = decision["chunks"]
+    faqs = decision["faqs"]
+    refs = decision["references"]
+    ollama_url = _get_live_ollama_url()
+
+    if ollama_url:
+        payload = {
+            "model": settings.LLM_MODEL,
+            "messages": _build_grounded_ollama_messages(question, history, chunks, faqs),
+            "stream": False,
+            "options": {"temperature": 0.1},
+        }
+        try:
+            timeout = httpx.Timeout(connect=8.0, read=120.0, write=20.0, pool=10.0)
+            async with httpx.AsyncClient(timeout=timeout) as client:
+                resp = await client.post(f"{ollama_url}/api/chat", json=payload)
+                resp.raise_for_status()
+                data = resp.json()
+                answer = ((data.get("message") or {}).get("content") or data.get("response") or "").strip()
+                if answer:
+                    return {"answer": answer, "references": refs, "status": "SUCCESS"}
+        except Exception as e:
+            logger.info(f"ℹ️ Ollama endpoint unavailable ({e}); using direct grounded excerpt synthesis.")
+
+    return {
+        "answer": _format_grounded_fallback_markdown(chunks, faqs),
+        "references": refs,
+        "status": "SUCCESS",
     }
 
 
@@ -515,38 +636,13 @@ async def _stream_static_result(result: dict) -> AsyncIterator[str]:
 async def chat(request: ChatRequest):
     try:
         if not rag_workflow:
-            # 1. Always run exact Python Decimal calculator first (zero LLM math error)
-            calc_res = _try_deterministic_calculation(request.question)
-            if calc_res:
-                if request.stream:
-                    return StreamingResponse(
-                        _stream_static_result(calc_res),
-                        media_type="text/event-stream",
-                        headers={
-                            "Cache-Control": "no-cache",
-                            "Connection": "keep-alive",
-                            "X-Accel-Buffering": "no",
-                        },
-                    )
-                refs = [
-                    DocumentReference(
-                        document_id=r.get("document_id", "local"),
-                        type=r.get("type", "TOOL"),
-                        description=r.get("description"),
-                        effective_status=r.get("effective_status"),
-                    )
-                    for r in calc_res.get("references", [])
-                ]
-                return ChatResponse(
-                    answer=calc_res["answer"],
-                    references=refs,
-                    status=calc_res.get("status", "SUCCESS"),
-                )
-
-            # 2. Stream live from configured Ollama (e.g., Colab GPU tunnel) when available
             if request.stream:
                 return StreamingResponse(
-                    _stream_direct_ollama(request.question, request.history),
+                    _stream_grounded_local_rag(
+                        request.question,
+                        request.history,
+                        include_expired=bool(request.include_expired),
+                    ),
                     media_type="text/event-stream",
                     headers={
                         "Cache-Control": "no-cache",
@@ -555,13 +651,22 @@ async def chat(request: ChatRequest):
                     },
                 )
 
-            local_res = await _call_direct_ollama(request.question, request.history)
+            local_res = await _call_grounded_local_rag(
+                request.question,
+                request.history,
+                include_expired=bool(request.include_expired),
+            )
             refs = [
                 DocumentReference(
                     document_id=r.get("document_id", "local"),
-                    type=r.get("type", "TOOL"),
+                    type=r.get("type", "DOCUMENT"),
                     description=r.get("description"),
+                    filename=r.get("filename"),
+                    doc_number=r.get("doc_number"),
+                    effective_date=r.get("effective_date"),
                     effective_status=r.get("effective_status"),
+                    section_path=r.get("section_path"),
+                    page_num=r.get("page_num"),
                 )
                 for r in local_res.get("references", [])
             ]
@@ -667,6 +772,7 @@ async def calculate_financial(req: CalculationRequest):
         else:
             raise HTTPException(400, f"Unsupported calc_type: {req.calc_type}")
 
+        res["principal_words"] = vnd_to_vietnamese_words(int(req.principal))
         return {"status": "success", "result": res}
     except HTTPException:
         raise
@@ -681,7 +787,90 @@ async def refresh_hybrid_index():
     """Làm mới cache chỉ mục BM25 sau khi nạp thêm hoặc cập nhật văn bản mới."""
     if hybrid_searcher:
         hybrid_searcher.invalidate()
-    return {"status": "success", "message": "BM25 index cache invalidated; will rebuild on next query"}
+    return {"status": "success", "message": "BM25 index cache refreshed"}
+
+
+# =====================================================================
+# LOCAL KNOWLEDGE BASE MANAGEMENT API (FOR "KHO VĂN BẢN" TAB)
+# =====================================================================
+
+class LocalStatusUpdateRequest(BaseModel):
+    effective_status: str
+    effective_date: Optional[str] = None
+
+
+class LocalFaqAddRequest(BaseModel):
+    question: str
+    answer: str
+
+
+@app.get("/api/local-kb/documents")
+async def list_local_kb_documents():
+    return {
+        "status": "success",
+        "documents": local_kb_service.list_documents(),
+        "faqs": local_kb_service.list_faqs(),
+    }
+
+
+@app.post("/api/local-kb/upload")
+async def upload_local_kb_document(
+    file: UploadFile = File(...),
+    document_id: Optional[str] = Form(None),
+    doc_number: Optional[str] = Form(None),
+    effective_date: Optional[str] = Form(None),
+    effective_status: str = Form("active"),
+    replaces_doc_id: Optional[str] = Form(None),
+):
+    try:
+        raw_bytes = await file.read()
+        res = await asyncio.to_thread(
+            local_kb_service.ingest_upload,
+            file.filename or "tai_lieu_mb.txt",
+            raw_bytes,
+            document_id=document_id,
+            doc_number=doc_number,
+            effective_date=effective_date,
+            effective_status=effective_status,
+            replaces_doc_id=replaces_doc_id,
+        )
+        return {"status": "success", **res}
+    except ValueError as ve:
+        raise HTTPException(400, str(ve))
+    except Exception as e:
+        logger.error(f"Local KB upload error: {e}", exc_info=True)
+        raise HTTPException(500, f"Lỗi xử lý văn bản: {str(e)}")
+
+
+@app.patch("/api/local-kb/status/{document_id}")
+async def update_local_kb_status(document_id: str, req: LocalStatusUpdateRequest):
+    try:
+        updated = local_kb_service.update_status(
+            document_id=document_id,
+            effective_status=req.effective_status,
+            effective_date=req.effective_date,
+        )
+        return {"status": "success", "document_id": updated.get("document_id"), "effective_status": updated.get("effective_status")}
+    except KeyError as ke:
+        raise HTTPException(404, str(ke))
+    except Exception as e:
+        raise HTTPException(400, str(e))
+
+
+@app.delete("/api/local-kb/document/{document_id}")
+async def delete_local_kb_document(document_id: str):
+    deleted = local_kb_service.delete_document(document_id)
+    if not deleted:
+        raise HTTPException(404, f"Không tìm thấy văn bản '{document_id}'.")
+    return {"status": "success", "deleted": document_id}
+
+
+@app.post("/api/local-kb/faq")
+async def add_local_kb_faq(req: LocalFaqAddRequest):
+    if not req.question.strip() or not req.answer.strip():
+        raise HTTPException(400, "Vui lòng nhập đầy đủ câu hỏi và câu trả lời.")
+    item = local_kb_service.add_faq(req.question, req.answer)
+    return {"status": "success", "faq_id": item["faq_id"], "item": item}
 
 
 @app.get("/health", response_model=HealthResponse)

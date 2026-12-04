@@ -22,6 +22,7 @@ test_results.json
 # Runtime data & caches
 /uploads/
 Embedding_vectorDB/uploads/
+RAG_Core/data/
 /models/
 Embedding_vectorDB/models/
 hf_cache/
